@@ -390,7 +390,11 @@
     if (!response.ok) {
       throw new Error(`Error HTTP ${response.status} al sincronizar con Google Sheets.`);
     }
-    return response.json();
+    const data = await response.json();
+    if (data && data.ok === false) {
+      throw new Error(data.error || "Error devuelto por Google Apps Script.");
+    }
+    return data;
   }
 
   async function pullFromGoogleWorkspace() {
@@ -1390,6 +1394,9 @@
     renderDashboard();
     updateSyncStatusUI();
     bindEvents();
+    if (getGasUrl()) {
+      pullFromGoogleWorkspace();
+    }
   }
 
   init();
