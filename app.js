@@ -7,7 +7,8 @@
 
   const STORAGE_KEYS = {
     REQUESTS: "qm_trade_requests_v1",
-    GAS_URL: "qm_trade_gas_webhook_v1"
+    GAS_URL: "qm_trade_gas_webhook_v1",
+    OPERATOR: "qm_trade_operator_v1"
   };
 
   // Mapeo opcional Zona -> Gerente de zona (puede asignarse según estructura regional)
@@ -36,6 +37,7 @@
     views: document.querySelectorAll(".qm-view"),
     navCountBadge: document.getElementById("navCountBadge"),
     syncBadge: document.getElementById("syncBadge"),
+    pushLocalToSheetsBtn: document.getElementById("pushLocalToSheetsBtn"),
     syncFromSheetsBtn: document.getElementById("syncFromSheetsBtn"),
 
     form: document.getElementById("tradeRequestForm"),
@@ -48,6 +50,7 @@
     solicitanteOtro: document.getElementById("solicitanteOtro"),
     zona: document.getElementById("zona"),
     gerenteZona: document.getElementById("gerenteZona"),
+    registradoPor: document.getElementById("registradoPor"),
 
     nombreComercial: document.getElementById("nombreComercial"),
     rifComercio: document.getElementById("rifComercio"),
@@ -141,6 +144,12 @@
     return `${d}/${m}/${y}`;
   }
 
+  function formatDateTimeDDMMYYYYHHMM(dateObj) {
+    const hh = String(dateObj.getHours()).padStart(2, "0");
+    const mm = String(dateObj.getMinutes()).padStart(2, "0");
+    return `${formatDateDDMMYYYY(dateObj)} ${hh}:${mm}`;
+  }
+
   function isoToDDMMYYYY(isoStr) {
     if (!isoStr || !isoStr.includes("-")) return isoStr || "";
     const [y, m, d] = isoStr.split("-");
@@ -203,11 +212,13 @@
       el.syncBadge.classList.remove("qm-sync-local");
       el.syncBadge.classList.add("qm-sync-connected");
       el.syncFromSheetsBtn.classList.remove("qm-hidden");
+      el.pushLocalToSheetsBtn.classList.remove("qm-hidden");
     } else {
       el.syncBadge.textContent = "Modo Local (Listo para vincular Google Sheets)";
       el.syncBadge.classList.add("qm-sync-local");
       el.syncBadge.classList.remove("qm-sync-connected");
       el.syncFromSheetsBtn.classList.add("qm-hidden");
+      el.pushLocalToSheetsBtn.classList.add("qm-hidden");
     }
   }
 
@@ -291,6 +302,10 @@
     // Mantener Quality Metal marcado por defecto
     const qmBox = el.form.querySelector('input[name="marcas"][value="Quality Metal"]');
     if (qmBox) qmBox.checked = true;
+    try {
+      const savedOperator = localStorage.getItem(STORAGE_KEYS.OPERATOR) || "";
+      if (savedOperator) el.registradoPor.value = savedOperator;
+    } catch {}
     renderSkuDrafts();
     refreshAutoIdentifiers();
   }
@@ -315,6 +330,7 @@
     if (!solicitanteVal) throw new Error("Indique el solicitante.");
     if (!el.zona.value) throw new Error("Seleccione la zona.");
     if (!el.gerenteZona.value) throw new Error("Seleccione el gerente de zona.");
+    if (!el.registradoPor.value.trim()) throw new Error("Indique quién carga el registro (Control de Gestión).");
     if (!el.nombreComercial.value.trim()) throw new Error("Ingrese el nombre comercial / razón social.");
     if (!el.direccionExacta.value.trim()) throw new Error("Ingrese la dirección exacta del punto de venta.");
     if (!el.contactoTienda.value.trim()) throw new Error("Ingrese el contacto en tienda.");
@@ -330,10 +346,18 @@
     if (!el.objetivoImplementacion.value) throw new Error("Seleccione el objetivo de la implementación.");
     if (!el.fechaInstalacion.value) throw new Error("Seleccione la fecha requerida de instalación.");
 
+    const cargadoPorVal = el.registradoPor.value.trim();
+    try {
+      localStorage.setItem(STORAGE_KEYS.OPERATOR, cargadoPorVal);
+    } catch {}
+    const now = new Date();
+
     return {
       id: el.numeroSolicitud.value,
       numeroSolicitud: el.numeroSolicitud.value,
       fechaSolicitud: el.fechaSolicitud.value,
+      cargadoPor: cargadoPorVal,
+      fechaHoraCarga: formatDateTimeDDMMYYYYHHMM(now),
       solicitante: solicitanteVal,
       zona: el.zona.value,
       gerenteZona: el.gerenteZona.value,
@@ -397,25 +421,71 @@
     return data;
   }
 
-  async function pullFromGoogleWorkspace() {
+  async function pullFromGoogleWorkspace(silent = false) {
     const url = getGasUrl();
     if (!url) return;
     try {
-      showToast("Sincronizando solicitudes desde Google Sheets...");
+      if (!silent) showToast("Sincronizando solicitudes desde Google Sheets...");
       const res = await fetch(`${url}?action=list`);
       const data = await res.json();
       if (data && data.ok && Array.isArray(data.rows)) {
-        requests = data.rows;
+        const remoteRows = data.rows.map((r) => ({ ...r, syncedToSheets: true }));
+        const remoteCodes = new Set(remoteRows.map((r) => r.numeroSolicitud));
+        const unsyncedLocals = requests.filter(
+          (r) => !r.syncedToSheets && !remoteCodes.has(r.numeroSolicitud)
+        );
+        requests = [...unsyncedLocals, ...remoteRows];
         saveStorage();
         renderDashboard();
         refreshAutoIdentifiers();
-        showToast(`Sincronización completa: ${requests.length} registros cargados.`);
-      } else {
-        showToast("No se encontraron registros nuevos en Sheets.");
+        if (!silent) {
+          showToast(`Sincronización completa: ${remoteRows.length} en Sheets, ${unsyncedLocals.length} locales pendientes.`);
+        }
+      } else if (!silent) {
+        showToast(data && data.error ? `Error Sheets: ${data.error}` : "No se encontraron registros en Sheets.");
       }
     } catch (err) {
-      showToast("Error al leer Google Sheets. Revise la URL de Apps Script.");
+      if (!silent) showToast("Error al leer Google Sheets. Revise la URL y permisos de Apps Script.");
       console.error(err);
+    }
+  }
+
+  async function pushLocalRecordsToSheets() {
+    const url = getGasUrl();
+    if (!url) {
+      showToast("Primero configure la URL de Google Workspace.");
+      return;
+    }
+    const pending = requests.filter((r) => !r.syncedToSheets);
+    if (!pending.length) {
+      showToast("Todos los registros visibles ya están sincronizados con Google Sheets.");
+      return;
+    }
+    showToast(`Subiendo ${pending.length} registro(s) a Google Sheets...`);
+    let okCount = 0;
+    let lastError = "";
+    for (const rec of pending) {
+      try {
+        const result = await pushToGoogleWorkspace("create", rec);
+        if (result && result.numeroSolicitud) {
+          rec.numeroSolicitud = result.numeroSolicitud;
+          rec.id = result.numeroSolicitud;
+        }
+        if (result && result.fotoDriveUrl) rec.fotoDriveUrl = result.fotoDriveUrl;
+        rec.syncedToSheets = true;
+        okCount += 1;
+      } catch (err) {
+        lastError = err.message;
+        console.error(err);
+      }
+    }
+    saveStorage();
+    renderDashboard();
+    refreshAutoIdentifiers();
+    if (okCount === pending.length) {
+      showToast(`${okCount} registro(s) subidos correctamente a Google Sheets.`);
+    } else {
+      showToast(`Subidos ${okCount}/${pending.length}. Error: ${lastError || "verifique permisos en Apps Script"}`);
     }
   }
 
@@ -437,18 +507,23 @@
       try {
         showToast("Guardando en Google Sheets y Drive...");
         const result = await pushToGoogleWorkspace("create", record);
+        if (result && result.numeroSolicitud) {
+          record.numeroSolicitud = result.numeroSolicitud;
+          record.id = result.numeroSolicitud;
+        }
         if (result && result.fotoDriveUrl) {
           record.fotoDriveUrl = result.fotoDriveUrl;
-          saveStorage();
-          renderDashboard();
         }
-        showToast(`Solicitud ${record.numeroSolicitud} guardada en Google Workspace.`);
+        record.syncedToSheets = true;
+        saveStorage();
+        renderDashboard();
+        showToast(`Solicitud ${record.numeroSolicitud} guardada en Google Sheets.`);
       } catch (err) {
         console.error(err);
-        showToast(`Guardado localmente (${record.numeroSolicitud}). Revise conexión con Google Sheets.`);
+        showToast(`Guardado local (${record.numeroSolicitud}), pero falló envío a Sheets: ${err.message}`);
       }
     } else {
-      showToast(`Solicitud ${record.numeroSolicitud} registrada correctamente.`);
+      showToast(`Solicitud ${record.numeroSolicitud} guardada solo en local (falta vincular URL /exec).`);
     }
 
     if (downloadPdfAfter) {
@@ -536,7 +611,7 @@
         return `
         <tr>
           <td><strong>${escapeHtml(r.numeroSolicitud)}</strong><span class="qm-subcell">${escapeHtml(r.solicitante)}</span></td>
-          <td>${escapeHtml(r.fechaSolicitud)}</td>
+          <td>${escapeHtml(r.fechaSolicitud)}<span class="qm-subcell">Carga: ${escapeHtml(r.fechaHoraCarga || r.fechaSolicitud)}<br/>Por: ${escapeHtml(r.cargadoPor || r.solicitante || "N/D")}</span></td>
           <td><strong>${escapeHtml(r.nombreComercial)}</strong><span class="qm-subcell">${escapeHtml(r.canalVenta)} &middot; ${escapeHtml(r.contactoTienda)}</span></td>
           <td>${escapeHtml(r.zona)}<span class="qm-subcell">${escapeHtml(r.gerenteZona)}</span></td>
           <td><strong>${escapeHtml(r.tipoExhibidor)}</strong> (x${escapeHtml(r.cantidad)})<span class="qm-subcell">${escapeHtml(r.largoCm)} x ${escapeHtml(r.altoCm)} x ${escapeHtml(r.profundidadCm)} cm</span></td>
@@ -586,6 +661,7 @@
           <h4>01. Datos Generales</h4>
           <p><strong>Código:</strong> ${escapeHtml(r.numeroSolicitud)}</p>
           <p><strong>Fecha Solicitud:</strong> ${escapeHtml(r.fechaSolicitud)}</p>
+          <p><strong>Cargado por / Fecha-Hora:</strong> ${escapeHtml(r.cargadoPor || "N/D")} (${escapeHtml(r.fechaHoraCarga || "N/D")})</p>
           <p><strong>Solicitante:</strong> ${escapeHtml(r.solicitante)}</p>
           <p><strong>Zona:</strong> ${escapeHtml(r.zona)}</p>
           <p><strong>Gerente de Zona:</strong> ${escapeHtml(r.gerenteZona)}</p>
@@ -642,6 +718,8 @@
     const mainData = rows.map((r) => ({
       "Número de Solicitud": r.numeroSolicitud,
       "Fecha de Solicitud": r.fechaSolicitud,
+      "Cargado Por (Control)": r.cargadoPor || "",
+      "Fecha y Hora de Carga": r.fechaHoraCarga || "",
       "Estatus": r.estatus,
       "Solicitante": r.solicitante,
       "Zona": r.zona,
@@ -796,6 +874,7 @@
     addSectionTable("01. DATOS GENERALES", [
       ["Número de solicitud", r.numeroSolicitud],
       ["Fecha de solicitud", r.fechaSolicitud],
+      ["Cargado por / Fecha-Hora carga", `${r.cargadoPor || "N/D"}  |  ${r.fechaHoraCarga || "N/D"}`],
       ["Solicitante", r.solicitante],
       ["Zona / Gerente de zona", `${r.zona}  |  ${r.gerenteZona}`]
     ]);
@@ -1295,7 +1374,8 @@
     el.seedDemoBtn.addEventListener("click", seedDemoData);
     el.exportExcelBtn.addEventListener("click", exportToExcel);
     el.exportConsolidatedPdfBtn.addEventListener("click", exportConsolidatedPdf);
-    el.syncFromSheetsBtn.addEventListener("click", pullFromGoogleWorkspace);
+    el.syncFromSheetsBtn.addEventListener("click", () => pullFromGoogleWorkspace(false));
+    el.pushLocalToSheetsBtn.addEventListener("click", pushLocalRecordsToSheets);
 
     el.requestsTableBody.addEventListener("click", (e) => {
       const viewId = e.target.getAttribute("data-view-id");
@@ -1370,6 +1450,9 @@
       updateSyncStatusUI();
       el.settingsModal.classList.add("qm-hidden");
       showToast("Configuración de Google Workspace guardada.");
+      if (val) {
+        pullFromGoogleWorkspace(true);
+      }
     });
 
     el.clearGasUrlBtn.addEventListener("click", () => {
@@ -1390,12 +1473,16 @@
     loadStorage();
     populateZoneFilter();
     refreshAutoIdentifiers();
+    try {
+      const savedOperator = localStorage.getItem(STORAGE_KEYS.OPERATOR) || "";
+      if (savedOperator) el.registradoPor.value = savedOperator;
+    } catch {}
     renderSkuDrafts();
     renderDashboard();
     updateSyncStatusUI();
     bindEvents();
     if (getGasUrl()) {
-      pullFromGoogleWorkspace();
+      pullFromGoogleWorkspace(true);
     }
   }
 
