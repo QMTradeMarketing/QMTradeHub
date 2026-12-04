@@ -19,7 +19,7 @@ const CONFIG = {
   SHEET_SKUS: "Detalle_SKUs",
   DRIVE_FOLDER: "QM_Trade_Fotos",
   MASTER_KEY: "QMTrade2026*", // Clave para acceder a Data Entry & Reportes (?master=1). Cámbiala por la tuya.
-  NOTIFY_EMAIL: "trademaketing@qm.com.ve" // 
+  NOTIFY_EMAIL: "" // OBLIGATORIO para alertas: coloca aquí tu correo Ej. "trademarketing@qm.com.ve"
 };
 
 const MAIN_HEADERS = [
@@ -59,7 +59,8 @@ const MAIN_HEADERS = [
   "montoPagado",
   "montoPendiente",
   "observacionPuntual",
-  "createdAt"
+  "createdAt",
+  "sucursalTienda"
 ];
 
 const SKU_HEADERS = [
@@ -108,6 +109,15 @@ function getOrCreateSheet_(ss, name, headers) {
       .setFontColor("#FFFFFF")
       .setFontWeight("bold");
     sheet.setFrozenRows(1);
+  } else if (sheet.getLastColumn() < headers.length) {
+    // Agrega nuevas columnas faltantes al final sin alterar filas existentes
+    for (let col = sheet.getLastColumn() + 1; col <= headers.length; col++) {
+      sheet.getRange(1, col)
+        .setValue(headers[col - 1])
+        .setBackground("#333333")
+        .setFontColor("#FFFFFF")
+        .setFontWeight("bold");
+    }
   }
   return sheet;
 }
@@ -170,6 +180,89 @@ function ensureUniqueCode_(mainSheet, requestedCode) {
   return prefix + ("0000" + (maxSeq + 1)).slice(-4);
 }
 
+function escapeHtml_(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function buildOrderPdfBlob_(payload, finalCode, cargadoPor, fechaHoraCarga, fotoUrl) {
+  const skusList = Array.isArray(payload.skus) ? payload.skus : [];
+  const skusRowsHtml = skusList.length
+    ? skusList.map(function (s) {
+        return "<tr><td>" + escapeHtml_(s.codigo) + "</td><td>" + escapeHtml_(s.descripcion) +
+          "</td><td>" + escapeHtml_(s.acabado) + "</td><td style='text-align:center;'>" + escapeHtml_(s.cantidad) + "</td></tr>";
+      }).join("")
+    : "";
+
+  const photoHtml = (payload.fotoBase64 && payload.fotoBase64.indexOf("data:image/") === 0)
+    ? "<div style='margin-top:12px;'><div style='font-size:10px;font-weight:bold;margin-bottom:4px;'>EVIDENCIA FOTOGRÁFICA DEL ESPACIO EN TIENDA:</div><img src='" + payload.fotoBase64 + "' style='max-width:260px;max-height:180px;border:1px solid #000;' /></div>"
+    : (fotoUrl ? "<p style='font-size:10px;'><strong>Foto en Drive:</strong> " + escapeHtml_(fotoUrl) + "</p>" : "");
+
+  const html =
+    "<!DOCTYPE html><html><head><meta charset='UTF-8'><style>" +
+    "body{font-family:Helvetica,Arial,sans-serif;font-size:10px;color:#222;margin:0;padding:18px;}" +
+    ".hdr{background:#000;color:#fff;padding:14px 18px;margin-bottom:14px;}" +
+    ".hdr-top{font-size:20px;font-weight:bold;letter-spacing:2px;margin:0;}" +
+    ".hdr-sub{font-size:9px;color:#ccc;margin:2px 0 8px;}" +
+    ".hdr-title{font-size:13px;font-weight:bold;margin:0;letter-spacing:0.5px;}" +
+    ".hdr-meta{font-size:9px;color:#eee;margin-top:3px;}" +
+    "table{width:100%;border-collapse:collapse;margin-bottom:10px;}" +
+    "th{background:#333;color:#fff;text-align:left;padding:5px 7px;font-size:9.5px;letter-spacing:0.5px;}" +
+    "td{border:1px solid #c1c1c1;padding:5px 7px;vertical-align:top;}" +
+    ".lbl{width:34%;background:#f7f7f7;font-weight:bold;color:#111;}" +
+    ".signs{width:100%;margin-top:26px;border:none;}" +
+    ".signs td{border:none;text-align:center;padding-top:26px;font-size:8.5px;color:#555;width:33%;}" +
+    ".line{border-top:1px solid #666;margin:0 12px 4px;}" +
+    "</style></head><body>" +
+    "<div class='hdr'>" +
+    "  <div class='hdr-top'>QM <span style='font-size:10px;font-weight:normal;letter-spacing:0.5px;'>100% Acero Inoxidable</span></div>" +
+    "  <div class='hdr-sub'>Quality Metal Venezuela &middot; Trade Marketing</div>" +
+    "  <div class='hdr-title'>ORDEN DE SOLICITUD TRADE MARKETING</div>" +
+    "  <div class='hdr-meta'>Código: <strong>" + escapeHtml_(finalCode) + "</strong> &nbsp;|&nbsp; Estatus: <strong>" + escapeHtml_(payload.estatus || "Pendiente") + "</strong></div>" +
+    "</div>" +
+    "<table><tr><th colspan='2'>01. DATOS GENERALES</th></tr>" +
+    "<tr><td class='lbl'>Número de solicitud</td><td>" + escapeHtml_(finalCode) + "</td></tr>" +
+    "<tr><td class='lbl'>Fecha de solicitud</td><td>" + escapeHtml_(payload.fechaSolicitud) + "</td></tr>" +
+    "<tr><td class='lbl'>Cargado por / Fecha-Hora</td><td>" + escapeHtml_(cargadoPor) + " | " + escapeHtml_(fechaHoraCarga) + "</td></tr>" +
+    "<tr><td class='lbl'>Solicitante</td><td>" + escapeHtml_(payload.solicitante) + "</td></tr>" +
+    "<tr><td class='lbl'>Zona / Gerente de zona</td><td>" + escapeHtml_(payload.zona) + " | " + escapeHtml_(payload.gerenteZona) + "</td></tr></table>" +
+    "<table><tr><th colspan='2'>02. DATOS DEL PUNTO DE VENTA</th></tr>" +
+    "<tr><td class='lbl'>Nombre de tienda / Razón social</td><td>" + escapeHtml_(payload.nombreComercial) + (payload.rifComercio ? " (RIF: " + escapeHtml_(payload.rifComercio) + ")" : "") + "</td></tr>" +
+    "<tr><td class='lbl'>Sucursal / Sede</td><td>" + escapeHtml_(payload.sucursalTienda || "N/D") + "</td></tr>" +
+    "<tr><td class='lbl'>Dirección exacta</td><td>" + escapeHtml_(payload.direccionExacta) + "</td></tr>" +
+    "<tr><td class='lbl'>Contacto en tienda / Cargo</td><td>" + escapeHtml_(payload.contactoTienda) + " (" + escapeHtml_(payload.cargoContacto) + ")</td></tr>" +
+    "<tr><td class='lbl'>Teléfono / Canal de venta</td><td>" + escapeHtml_(payload.telefonoContacto) + " | Canal: " + escapeHtml_(payload.canalVenta) + "</td></tr></table>" +
+    "<table><tr><th colspan='2'>03. DATOS DEL EXHIBIDOR Y MATERIAL POP</th></tr>" +
+    "<tr><td class='lbl'>Requerimiento / Tipo</td><td>" + escapeHtml_(payload.tipoRequerimiento) + " — " + escapeHtml_(payload.tipoExhibidor) + "</td></tr>" +
+    "<tr><td class='lbl'>Medidas (L x A x P) y Cantidad</td><td>" + escapeHtml_(payload.largoCm) + " x " + escapeHtml_(payload.altoCm) + " x " + escapeHtml_(payload.profundidadCm) + " cm | Cantidad: " + escapeHtml_(payload.cantidad || 1) + "</td></tr>" +
+    "<tr><td class='lbl'>Ubicación en tienda</td><td>" + escapeHtml_(payload.ubicacionTienda) + "</td></tr>" +
+    "<tr><td class='lbl'>Material POP complementario</td><td>" + escapeHtml_((payload.popItems || []).join(", ") || "Ninguno") + "</td></tr></table>" +
+    "<table><tr><th colspan='2'>04. DATOS COMERCIALES Y ENTREGA</th></tr>" +
+    "<tr><td class='lbl'>Marca(s)</td><td>" + escapeHtml_((payload.marcas || []).join(", ")) + "</td></tr>" +
+    "<tr><td class='lbl'>Objetivo de implementación</td><td>" + escapeHtml_(payload.objetivoImplementacion) + "</td></tr>" +
+    "<tr><td class='lbl'>Fecha requerida instalación</td><td>" + escapeHtml_(payload.fechaInstalacion) + "</td></tr>" +
+    "<tr><td class='lbl'>Enlace Sheet SKUs</td><td>" + escapeHtml_(payload.skusSheetLink || "Ver tabla adjunta") + "</td></tr>" +
+    "<tr><td class='lbl'>Observación puntual</td><td>" + escapeHtml_(payload.observacionPuntual || "Sin observaciones adicionales") + "</td></tr></table>" +
+    (skusRowsHtml
+      ? "<table><tr><th style='background:#000;'>Código SKU</th><th style='background:#000;'>Descripción</th><th style='background:#000;'>Acabado</th><th style='background:#000;text-align:center;'>Cant.</th></tr>" + skusRowsHtml + "</table>"
+      : "") +
+    photoHtml +
+    "<table class='signs'><tr>" +
+    "<td><div class='line'></div>Solicitante / Mercaderista</td>" +
+    "<td><div class='line'></div>Gerente de Zona</td>" +
+    "<td><div class='line'></div>Aprobación Trade Marketing QM</td>" +
+    "</tr></table>" +
+    "</body></html>";
+
+  return Utilities.newBlob(html, "text/html", finalCode + ".html")
+    .getAs("application/pdf")
+    .setName(finalCode + "_Orden_Trade_QM.pdf");
+}
+
 function jsonResponse_(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
@@ -198,6 +291,37 @@ function doGet(e) {
         body: "Si recibes este mensaje, las alertas de QM Trade Hub hacia " + CONFIG.NOTIFY_EMAIL + " están activas."
       });
       return jsonResponse_({ ok: true, sentTo: CONFIG.NOTIFY_EMAIL });
+    }
+
+    if (action === "lookup") {
+      const q = ((e && e.parameter && e.parameter.q) || "").trim().toLowerCase();
+      if (q.length < 3) {
+        return jsonResponse_({ ok: false, error: "Ingrese al menos 3 caracteres para consultar." });
+      }
+      const vals = mainSheet.getDataRange().getValues();
+      const matches = [];
+      for (let i = vals.length - 1; i >= 1; i--) {
+        const r = vals[i];
+        if (!r[0]) continue;
+        const text = [r[0], r[5], r[8], r[37]].join(" ").toLowerCase();
+        if (text.indexOf(q) !== -1) {
+          matches.push({
+            numeroSolicitud: r[0],
+            fechaSolicitud: formatCellDate_(r[1]),
+            estatus: r[4] || "Pendiente",
+            solicitante: r[5] || "",
+            zona: r[6] || "",
+            nombreComercial: r[8] || "",
+            sucursalTienda: r[37] || "",
+            direccionExacta: r[11] || "",
+            tipoExhibidor: r[17] || "",
+            cantidad: Number(r[21]) || 1,
+            fechaInstalacion: formatCellDate_(r[28])
+          });
+          if (matches.length >= 15) break;
+        }
+      }
+      return jsonResponse_({ ok: true, rows: matches });
     }
 
     if (action !== "list") {
@@ -275,7 +399,8 @@ function doGet(e) {
         montoPagado: Number(r[33]) || 0,
         montoPendiente: Number(r[34]) || 0,
         observacionPuntual: r[35] || "",
-        createdAt: r[36] || ""
+        createdAt: r[36] || "",
+        sucursalTienda: r[37] || ""
       });
     }
 
@@ -347,7 +472,8 @@ function doPost(e) {
         Number(payload.montoPagado) || 0,
         Number(payload.montoPendiente) || 0,
         payload.observacionPuntual || "",
-        payload.createdAt || new Date().toISOString()
+        payload.createdAt || new Date().toISOString(),
+        payload.sucursalTienda || ""
       ]);
 
       skusList.forEach((s) => {
@@ -365,19 +491,20 @@ function doPost(e) {
 
       let emailSent = false;
       let emailError = "";
+      let pdfAttached = false;
       if (CONFIG.NOTIFY_EMAIL) {
         try {
-          MailApp.sendEmail({
+          const mailOptions = {
             to: CONFIG.NOTIFY_EMAIL,
             subject: "[QM Trade] Nueva solicitud " + finalCode + " — " + (payload.nombreComercial || ""),
             body:
               "Estimado equipo de Trade Marketing,\n\n" +
-              "Se ha registrado una nueva solicitud de exhibidor / material POP:\n\n" +
+              "Se ha registrado una nueva solicitud de exhibidor / material POP (se adjunta Orden en PDF):\n\n" +
               "• Código: " + finalCode + "\n" +
               "• Cargado por: " + cargadoPor + " (" + fechaHoraCarga + ")\n" +
               "• Solicitante: " + (payload.solicitante || "") + "\n" +
               "• Zona / Gerente: " + (payload.zona || "") + " (" + (payload.gerenteZona || "") + ")\n" +
-              "• Comercio: " + (payload.nombreComercial || "") + " (" + (payload.canalVenta || "") + ")\n" +
+              "• Tienda / Sucursal: " + (payload.nombreComercial || "") + (payload.sucursalTienda ? " — " + payload.sucursalTienda : "") + " (" + (payload.canalVenta || "") + ")\n" +
               "• Contacto: " + (payload.contactoTienda || "") + " - " + (payload.telefonoContacto || "") + "\n" +
               "• Dirección: " + (payload.direccionExacta || "") + "\n" +
               "• Requerimiento: " + (payload.tipoRequerimiento || "") + " — " + (payload.tipoExhibidor || "") + " (x" + (payload.cantidad || 1) + ")\n" +
@@ -389,7 +516,15 @@ function doPost(e) {
               "• Foto en Drive: " + (fotoUrl || "No adjunta") + "\n" +
               "• Observación: " + (payload.observacionPuntual || "Sin observaciones") + "\n\n" +
               "Ver base completa en Google Sheets:\n" + ss.getUrl()
-          });
+          };
+          try {
+            const pdfBlob = buildOrderPdfBlob_(payload, finalCode, cargadoPor, fechaHoraCarga, fotoUrl);
+            mailOptions.attachments = [pdfBlob];
+            pdfAttached = true;
+          } catch (pdfErr) {
+            // Si falla la generación del PDF, igual envía el correo con el resumen completo
+          }
+          MailApp.sendEmail(mailOptions);
           emailSent = true;
         } catch (mailErr) {
           emailError = mailErr.message;
@@ -404,6 +539,7 @@ function doPost(e) {
         fotoDriveUrl: fotoUrl,
         spreadsheetName: ss.getName(),
         emailSent: emailSent,
+        pdfAttached: pdfAttached,
         emailError: emailError
       });
     }
