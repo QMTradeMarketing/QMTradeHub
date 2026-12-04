@@ -3,24 +3,29 @@
  * Costo adicional: $0 | Sin límite de usuarios externos / clientes
  *
  * INSTRUCCIONES RÁPIDAS:
- * 1. Cree una Hoja de Cálculo en Google Sheets llamada: "QM Trade - Solicitudes Exhibidores"
- * 2. Vaya a Extensiones > Apps Script y pegue todo este código.
- * 3. Presione Implementar > Nueva implementación > Tipo: Aplicación web.
- *    - Ejecutar como: Yo (su cuenta de Google Workspace)
+ * 1. Abra su Hoja de Cálculo: "QM Trade BAse de solicitudes"
+ * 2. Vaya a Extensiones > Apps Script (DESDE DENTRO DE ESA HOJA) y pegue este código.
+ *    - Si creó el script aparte, pegue el ID de la URL del Sheet en SPREADSHEET_ID abajo.
+ * 3. Presione Implementar > Gestionar implementaciones > Editar (lápiz) > Nueva versión > Implementar.
+ *    - Ejecutar como: Yo
  *    - Quién tiene acceso: Cualquier usuario
- * 4. Copie la URL terminada en /exec y péguela en "Configurar Google Workspace" dentro de la Web App.
+ * 4. Copie la URL terminada en /exec. Al abrir esa URL directo en Chrome debe ver:
+ *    {"ok":true,"spreadsheetName":"QM Trade BAse de solicitudes",...}
  */
 
 const CONFIG = {
+  SPREADSHEET_ID: "", // Opcional: pegue aquí el ID de la URL de "QM Trade BAse de solicitudes" si el script no se creó desde Extensiones > Apps Script
   SHEET_MAIN: "Solicitudes_Trade",
   SHEET_SKUS: "Detalle_SKUs",
   DRIVE_FOLDER: "QM_Trade_Fotos",
-  NOTIFY_EMAIL: "" // Opcional: coloque aquí un correo Ej. "trademarketing@qm.com.ve" para recibir avisos
+  NOTIFY_EMAIL: "" // Coloque aquí su correo Ej. "trademarketing@qm.com.ve"
 };
 
 const MAIN_HEADERS = [
   "numeroSolicitud",
   "fechaSolicitud",
+  "cargadoPor",
+  "fechaHoraCarga",
   "estatus",
   "solicitante",
   "zona",
@@ -67,6 +72,21 @@ const SKU_HEADERS = [
   "cantidad"
 ];
 
+function getTargetSpreadsheet_() {
+  let ss = null;
+  if (CONFIG.SPREADSHEET_ID) {
+    ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID.trim());
+  } else {
+    ss = SpreadsheetApp.getActiveSpreadsheet();
+  }
+  if (!ss) {
+    throw new Error(
+      "No hay Google Sheet vinculado. Abra Apps Script desde Extensiones > Apps Script dentro de 'QM Trade BAse de solicitudes' o configure CONFIG.SPREADSHEET_ID."
+    );
+  }
+  return ss;
+}
+
 function getOrCreateSheet_(ss, name, headers) {
   let sheet = ss.getSheetByName(name);
   if (!sheet) {
@@ -75,6 +95,14 @@ function getOrCreateSheet_(ss, name, headers) {
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(headers);
     sheet.getRange(1, 1, 1, headers.length)
+      .setBackground("#333333")
+      .setFontColor("#FFFFFF")
+      .setFontWeight("bold");
+    sheet.setFrozenRows(1);
+  } else if (sheet.getLastRow() === 1 && sheet.getRange(1, 3).getValue() !== headers[2]) {
+    // Si la pestaña solo tenía encabezados vacíos anteriores sin cargadoPor, actualiza la fila 1
+    sheet.getRange(1, 1, 1, headers.length)
+      .setValues([headers])
       .setBackground("#333333")
       .setFontColor("#FFFFFF")
       .setFontWeight("bold");
@@ -98,7 +126,11 @@ function savePhotoToDrive_(base64DataUrl, fileName) {
   const blob = Utilities.newBlob(bytes, mimeType, fileName + ".jpg");
   const folder = getOrCreateDriveFolder_(CONFIG.DRIVE_FOLDER);
   const file = folder.createFile(blob);
-  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  try {
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (e) {
+    // Conserva permisos internos si el dominio Workspace restringe enlaces públicos
+  }
   return file.getUrl();
 }
 
@@ -109,6 +141,34 @@ function formatCellDate_(val) {
   return val ? String(val) : "";
 }
 
+function formatCellDateTime_(val) {
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone(), "dd/MM/yyyy HH:mm");
+  }
+  return val ? String(val) : "";
+}
+
+function ensureUniqueCode_(mainSheet, requestedCode) {
+  const lastRow = mainSheet.getLastRow();
+  if (lastRow <= 1) return requestedCode || ("QM-TRD-" + new Date().getFullYear() + "-0001");
+  const existingCodes = mainSheet.getRange(2, 1, lastRow - 1, 1).getValues().map(function (r) {
+    return String(r[0]);
+  });
+  if (requestedCode && existingCodes.indexOf(requestedCode) === -1) {
+    return requestedCode;
+  }
+  const year = new Date().getFullYear();
+  const prefix = "QM-TRD-" + year + "-";
+  let maxSeq = 0;
+  existingCodes.forEach(function (c) {
+    if (c.indexOf(prefix) === 0) {
+      const n = parseInt(c.replace(prefix, ""), 10);
+      if (!isNaN(n) && n > maxSeq) maxSeq = n;
+    }
+  });
+  return prefix + ("0000" + (maxSeq + 1)).slice(-4);
+}
+
 function jsonResponse_(obj) {
   return ContentService
     .createTextOutput(JSON.stringify(obj))
@@ -117,14 +177,20 @@ function jsonResponse_(obj) {
 
 function doGet(e) {
   try {
-    const action = (e && e.parameter && e.parameter.action) || "list";
-    if (action !== "list") {
-      return jsonResponse_({ ok: true, message: "QM Trade Hub API activa" });
-    }
-
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getTargetSpreadsheet_();
     const mainSheet = getOrCreateSheet_(ss, CONFIG.SHEET_MAIN, MAIN_HEADERS);
     const skuSheet = getOrCreateSheet_(ss, CONFIG.SHEET_SKUS, SKU_HEADERS);
+
+    const action = (e && e.parameter && e.parameter.action) || "test";
+    if (action !== "list") {
+      return jsonResponse_({
+        ok: true,
+        message: "QM Trade Hub API activa y conectada",
+        spreadsheetName: ss.getName(),
+        spreadsheetUrl: ss.getUrl(),
+        sheets: [CONFIG.SHEET_MAIN, CONFIG.SHEET_SKUS]
+      });
+    }
 
     const mainValues = mainSheet.getDataRange().getValues();
     const skuValues = skuSheet.getDataRange().getValues();
@@ -151,44 +217,46 @@ function doGet(e) {
         id: r[0],
         numeroSolicitud: r[0],
         fechaSolicitud: formatCellDate_(r[1]),
-        estatus: r[2] || "Pendiente",
-        solicitante: r[3],
-        zona: r[4],
-        gerenteZona: r[5],
-        nombreComercial: r[6],
-        rifComercio: r[7],
-        canalVenta: r[8],
-        direccionExacta: r[9],
-        enlaceMaps: r[10],
-        contactoTienda: r[11],
-        cargoContacto: r[12],
-        telefonoContacto: r[13],
-        tipoRequerimiento: r[14],
-        tipoExhibidor: r[15],
-        largoCm: Number(r[16]) || 0,
-        altoCm: Number(r[17]) || 0,
-        profundidadCm: Number(r[18]) || 0,
-        cantidad: Number(r[19]) || 1,
-        ubicacionTienda: r[20],
-        popItems: r[21] ? String(r[21]).split(" | ").filter(Boolean) : [],
-        marcas: r[22] ? String(r[22]).split(" | ").filter(Boolean) : [],
-        objetivoImplementacion: r[23],
+        cargadoPor: r[2] || "",
+        fechaHoraCarga: formatCellDateTime_(r[3]),
+        estatus: r[4] || "Pendiente",
+        solicitante: r[5],
+        zona: r[6],
+        gerenteZona: r[7],
+        nombreComercial: r[8],
+        rifComercio: r[9],
+        canalVenta: r[10],
+        direccionExacta: r[11],
+        enlaceMaps: r[12],
+        contactoTienda: r[13],
+        cargoContacto: r[14],
+        telefonoContacto: r[15],
+        tipoRequerimiento: r[16],
+        tipoExhibidor: r[17],
+        largoCm: Number(r[18]) || 0,
+        altoCm: Number(r[19]) || 0,
+        profundidadCm: Number(r[20]) || 0,
+        cantidad: Number(r[21]) || 1,
+        ubicacionTienda: r[22],
+        popItems: r[23] ? String(r[23]).split(" | ").filter(Boolean) : [],
+        marcas: r[24] ? String(r[24]).split(" | ").filter(Boolean) : [],
+        objetivoImplementacion: r[25],
         skus: skusByCode[r[0]] || [],
-        skusSheetLink: r[25],
-        fechaInstalacion: formatCellDate_(r[26]),
-        adjuntaFoto: r[27] || "NO",
-        fotoDriveUrl: r[28] || "",
+        skusSheetLink: r[27],
+        fechaInstalacion: formatCellDate_(r[28]),
+        adjuntaFoto: r[29] || "NO",
+        fotoDriveUrl: r[30] || "",
         fotoBase64: "",
-        moneda: r[29] || "USD",
-        montoPresupuestado: Number(r[30]) || 0,
-        montoPagado: Number(r[31]) || 0,
-        montoPendiente: Number(r[32]) || 0,
-        observacionPuntual: r[33] || "",
-        createdAt: r[34] || ""
+        moneda: r[31] || "USD",
+        montoPresupuestado: Number(r[32]) || 0,
+        montoPagado: Number(r[33]) || 0,
+        montoPendiente: Number(r[34]) || 0,
+        observacionPuntual: r[35] || "",
+        createdAt: r[36] || ""
       });
     }
 
-    return jsonResponse_({ ok: true, rows: rows });
+    return jsonResponse_({ ok: true, rows: rows, spreadsheetName: ss.getName() });
   } catch (err) {
     return jsonResponse_({ ok: false, error: err.message });
   }
@@ -199,14 +267,19 @@ function doPost(e) {
     const body = JSON.parse(e.postData.contents);
     const action = body.action;
     const payload = body.payload || {};
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getTargetSpreadsheet_();
     const mainSheet = getOrCreateSheet_(ss, CONFIG.SHEET_MAIN, MAIN_HEADERS);
     const skuSheet = getOrCreateSheet_(ss, CONFIG.SHEET_SKUS, SKU_HEADERS);
 
     if (action === "create") {
-      let fotoUrl = "";
-      if (payload.fotoBase64) {
-        fotoUrl = savePhotoToDrive_(payload.fotoBase64, payload.numeroSolicitud || ("QM_" + Date.now()));
+      const finalCode = ensureUniqueCode_(mainSheet, payload.numeroSolicitud);
+      const serverTimestamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd/MM/yyyy HH:mm");
+      const fechaHoraCarga = payload.fechaHoraCarga || serverTimestamp;
+      const cargadoPor = payload.cargadoPor || payload.solicitante || "No especificado";
+
+      let fotoUrl = payload.fotoDriveUrl || "";
+      if (!fotoUrl && payload.fotoBase64) {
+        fotoUrl = savePhotoToDrive_(payload.fotoBase64, finalCode);
       }
 
       const skusList = Array.isArray(payload.skus) ? payload.skus : [];
@@ -215,8 +288,10 @@ function doPost(e) {
         .join(" ; ");
 
       mainSheet.appendRow([
-        payload.numeroSolicitud || "",
+        finalCode,
         payload.fechaSolicitud || "",
+        cargadoPor,
+        fechaHoraCarga,
         payload.estatus || "Pendiente",
         payload.solicitante || "",
         payload.zona || "",
@@ -254,7 +329,7 @@ function doPost(e) {
 
       skusList.forEach((s) => {
         skuSheet.appendRow([
-          payload.numeroSolicitud || "",
+          finalCode,
           payload.nombreComercial || "",
           payload.zona || "",
           (payload.marcas || []).join(", "),
@@ -268,26 +343,33 @@ function doPost(e) {
       if (CONFIG.NOTIFY_EMAIL) {
         MailApp.sendEmail({
           to: CONFIG.NOTIFY_EMAIL,
-          subject: "[QM Trade] Nueva solicitud " + payload.numeroSolicitud + " — " + payload.nombreComercial,
+          subject: "[QM Trade] Nueva solicitud " + finalCode + " — " + payload.nombreComercial,
           body:
             "Se ha registrado una nueva solicitud Trade Marketing:\n\n" +
-            "Código: " + payload.numeroSolicitud + "\n" +
-            "Comercio: " + payload.nombreComercial + "\n" +
-            "Zona: " + payload.zona + "\n" +
-            "Exhibidor: " + payload.tipoExhibidor + " (x" + payload.cantidad + ")\n" +
+            "Código: " + finalCode + "\n" +
+            "Cargado por: " + cargadoPor + " (" + fechaHoraCarga + ")\n" +
+            "Solicitante: " + (payload.solicitante || "") + "\n" +
+            "Comercio: " + (payload.nombreComercial || "") + "\n" +
+            "Zona: " + (payload.zona || "") + "\n" +
+            "Exhibidor: " + (payload.tipoExhibidor || "") + " (x" + (payload.cantidad || 1) + ")\n" +
             "Marca(s): " + (payload.marcas || []).join(", ") + "\n" +
             "Foto en Drive: " + (fotoUrl || "No adjunta")
         });
       }
 
-      return jsonResponse_({ ok: true, numeroSolicitud: payload.numeroSolicitud, fotoDriveUrl: fotoUrl });
+      return jsonResponse_({
+        ok: true,
+        numeroSolicitud: finalCode,
+        fotoDriveUrl: fotoUrl,
+        spreadsheetName: ss.getName()
+      });
     }
 
     if (action === "updateStatus") {
       const data = mainSheet.getDataRange().getValues();
       for (let i = 1; i < data.length; i++) {
         if (data[i][0] === payload.numeroSolicitud) {
-          mainSheet.getRange(i + 1, 3).setValue(payload.estatus || "Pendiente");
+          mainSheet.getRange(i + 1, 5).setValue(payload.estatus || "Pendiente");
           return jsonResponse_({ ok: true });
         }
       }
