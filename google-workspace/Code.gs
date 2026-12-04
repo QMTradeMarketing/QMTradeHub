@@ -492,37 +492,34 @@ function doPost(e) {
       let emailSent = false;
       let emailError = "";
       let pdfAttached = false;
-      if (CONFIG.NOTIFY_EMAIL) {
+      let pdfError = "";
+      const targetEmail = String(CONFIG.NOTIFY_EMAIL || "").trim();
+      if (targetEmail) {
         try {
+          const emailSubject =
+            finalCode + " | " +
+            (payload.nombreComercial || "") + "/" + (payload.canalVenta || "") +
+            " - " +
+            (payload.solicitante || "") + "/" + (payload.zona || "");
+
+          const emailBody =
+            "Estimado/a equipo de Trade Marketing,\n\n" +
+            "¡Qué gusto saludarlos!\n\n" +
+            "Por medio de la presente, solicito su apoyo para gestionar la asignación de esta solicitud, con el objetivo de fortalecer la visibilidad y rotación de nuestro portafolio en el punto de venta.\n\n" +
+            "El detalle completo de los requerimientos, especificaciones, ubicaciones y compromisos comerciales se encuentra debidamente registrado en el archivo adjunto.\n\n" +
+            "Quedo atento/a a su confirmación o comentarios para proceder con los siguientes pasos.";
+
           const mailOptions = {
-            to: CONFIG.NOTIFY_EMAIL,
-            subject: "[QM Trade] Nueva solicitud " + finalCode + " — " + (payload.nombreComercial || ""),
-            body:
-              "Estimado equipo de Trade Marketing,\n\n" +
-              "Se ha registrado una nueva solicitud de exhibidor / material POP (se adjunta Orden en PDF):\n\n" +
-              "• Código: " + finalCode + "\n" +
-              "• Cargado por: " + cargadoPor + " (" + fechaHoraCarga + ")\n" +
-              "• Solicitante: " + (payload.solicitante || "") + "\n" +
-              "• Zona / Gerente: " + (payload.zona || "") + " (" + (payload.gerenteZona || "") + ")\n" +
-              "• Tienda / Sucursal: " + (payload.nombreComercial || "") + (payload.sucursalTienda ? " — " + payload.sucursalTienda : "") + " (" + (payload.canalVenta || "") + ")\n" +
-              "• Contacto: " + (payload.contactoTienda || "") + " - " + (payload.telefonoContacto || "") + "\n" +
-              "• Dirección: " + (payload.direccionExacta || "") + "\n" +
-              "• Requerimiento: " + (payload.tipoRequerimiento || "") + " — " + (payload.tipoExhibidor || "") + " (x" + (payload.cantidad || 1) + ")\n" +
-              "• Medidas (cm): " + (payload.largoCm || 0) + " x " + (payload.altoCm || 0) + " x " + (payload.profundidadCm || 0) + "\n" +
-              "• Marca(s): " + (payload.marcas || []).join(", ") + "\n" +
-              "• Objetivo: " + (payload.objetivoImplementacion || "") + "\n" +
-              "• SKUs: " + (skusResumen || payload.skusSheetLink || "N/A") + "\n" +
-              "• Fecha instalación requerida: " + (payload.fechaInstalacion || "") + "\n" +
-              "• Foto en Drive: " + (fotoUrl || "No adjunta") + "\n" +
-              "• Observación: " + (payload.observacionPuntual || "Sin observaciones") + "\n\n" +
-              "Ver base completa en Google Sheets:\n" + ss.getUrl()
+            to: targetEmail,
+            subject: emailSubject,
+            body: emailBody
           };
           try {
             const pdfBlob = buildOrderPdfBlob_(payload, finalCode, cargadoPor, fechaHoraCarga, fotoUrl);
             mailOptions.attachments = [pdfBlob];
             pdfAttached = true;
-          } catch (pdfErr) {
-            // Si falla la generación del PDF, igual envía el correo con el resumen completo
+          } catch (pErr) {
+            pdfError = pErr.message;
           }
           MailApp.sendEmail(mailOptions);
           emailSent = true;
@@ -530,7 +527,7 @@ function doPost(e) {
           emailError = mailErr.message;
         }
       } else {
-        emailError = "NOTIFY_EMAIL no configurado en Code.gs";
+        emailError = "NOTIFY_EMAIL está vacío en Code.gs (línea 22).";
       }
 
       return jsonResponse_({
@@ -540,6 +537,7 @@ function doPost(e) {
         spreadsheetName: ss.getName(),
         emailSent: emailSent,
         pdfAttached: pdfAttached,
+        pdfError: pdfError,
         emailError: emailError
       });
     }
@@ -562,4 +560,58 @@ function doPost(e) {
   } catch (err) {
     return jsonResponse_({ ok: false, error: err.message });
   }
+}
+
+/**
+ * Ejecuta esta función manualmente desde el editor de Apps Script (botón Ejecutar)
+ * para autorizar el permiso de envío de correos y verificar que llegan a NOTIFY_EMAIL.
+ */
+function probarCorreoManual() {
+  const destino = String(CONFIG.NOTIFY_EMAIL || "").trim();
+  if (!destino) {
+    throw new Error("Primero escribe tu correo en CONFIG.NOTIFY_EMAIL (línea 22).");
+  }
+  const pdf = buildOrderPdfBlob_(
+    {
+      fechaSolicitud: "04/12/2026",
+      solicitante: "PRUEBA",
+      zona: "Gran Caracas Este",
+      gerenteZona: "ANGELICA MALDONADO",
+      nombreComercial: "Tienda Prueba QM",
+      sucursalTienda: "Las Mercedes",
+      direccionExacta: "Av. Principal de Las Mercedes, Caracas",
+      contactoTienda: "Contacto Prueba",
+      cargoContacto: "Gerente",
+      telefonoContacto: "0414-0000000",
+      canalVenta: "Showroom",
+      tipoRequerimiento: "Exhibidor",
+      tipoExhibidor: "Tótem",
+      largoCm: 55,
+      altoCm: 200,
+      profundidadCm: 55,
+      cantidad: 1,
+      ubicacionTienda: "Vitrina frontal",
+      popItems: [],
+      marcas: ["Quality Metal"],
+      objetivoImplementacion: "Visibilidad",
+      fechaInstalacion: "10/12/2026",
+      skus: []
+    },
+    "QM-TRD-PRUEBA",
+    "Prueba Manual",
+    "04/12/2026 14:30",
+    ""
+  );
+  MailApp.sendEmail({
+    to: destino,
+    subject: "QM-TRD-PRUEBA | Tienda Prueba QM/Showroom - PRUEBA/Gran Caracas Este",
+    body:
+      "Estimado/a equipo de Trade Marketing,\n\n" +
+      "¡Qué gusto saludarlos!\n\n" +
+      "Por medio de la presente, solicito su apoyo para gestionar la asignación de esta solicitud, con el objetivo de fortalecer la visibilidad y rotación de nuestro portafolio en el punto de venta.\n\n" +
+      "El detalle completo de los requerimientos, especificaciones, ubicaciones y compromisos comerciales se encuentra debidamente registrado en el archivo adjunto.\n\n" +
+      "Quedo atento/a a su confirmación o comentarios para proceder con los siguientes pasos.",
+    attachments: [pdf]
+  });
+  Logger.log("Correo de prueba con PDF enviado correctamente a: " + destino);
 }
