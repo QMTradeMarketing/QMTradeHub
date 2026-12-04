@@ -366,6 +366,7 @@ body {
 }
 
 .qm-field input[type="text"],
+.qm-field input[type="password"],
 .qm-field input[type="number"],
 .qm-field input[type="tel"],
 .qm-field input[type="url"],
