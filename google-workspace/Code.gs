@@ -18,7 +18,7 @@ const CONFIG = {
   SHEET_MAIN: "Solicitudes_Trade",
   SHEET_SKUS: "Detalle_SKUs",
   DRIVE_FOLDER: "QM_Trade_Fotos",
-  NOTIFY_EMAIL: "" // Coloque aquí su correo Ej. "trademarketing@qm.com.ve"
+  NOTIFY_EMAIL: "" // trademaketing@qm.com.ve
 };
 
 const MAIN_HEADERS = [
