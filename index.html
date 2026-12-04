@@ -146,6 +146,11 @@
                   <option value="Gerencia Nacional de Trade">Gerencia Nacional de Trade</option>
                 </select>
               </div>
+
+              <div class="qm-field">
+                <label for="registradoPor">Cargado por (Control de Gestión) *</label>
+                <input type="text" id="registradoPor" name="registradoPor" required placeholder="Nombre de quien registra la data" />
+              </div>
             </div>
           </fieldset>
 
@@ -452,6 +457,7 @@
             <p class="qm-subtitle">Visualice, filtre, audite estados y extraiga reportes en Excel (.xlsx) o PDF corporativo.</p>
           </div>
           <div class="qm-export-toolbar">
+            <button type="button" id="pushLocalToSheetsBtn" class="qm-btn-outline-sm qm-hidden" title="Enviar registros locales pendientes hacia Google Sheets">Subir locales a Sheets</button>
             <button type="button" id="syncFromSheetsBtn" class="qm-btn-outline-sm qm-hidden">Sincronizar desde Sheets</button>
             <button type="button" id="exportExcelBtn" class="qm-btn-outline">Exportar Excel (.xlsx)</button>
             <button type="button" id="exportConsolidatedPdfBtn" class="qm-btn-primary">Exportar Reporte PDF</button>
@@ -506,7 +512,7 @@
             <thead>
               <tr>
                 <th>Código</th>
-                <th>Fecha</th>
+                <th>Fecha / Control</th>
                 <th>Punto de Venta / Canal</th>
                 <th>Zona / Gerente</th>
                 <th>Exhibidor / Medidas</th>
