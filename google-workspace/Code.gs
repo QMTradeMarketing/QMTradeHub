@@ -19,7 +19,7 @@ const CONFIG = {
   SHEET_SKUS: "Detalle_SKUs",
   DRIVE_FOLDER: "QM_Trade_Fotos",
   MASTER_KEY: "QMTrade2026*", // Clave para acceder a Data Entry & Reportes (?master=1). Cámbiala por la tuya.
-  NOTIFY_EMAIL: "" // OBLIGATORIO para alertas: coloca aquí tu correo Ej. "trademarketing@qm.com.ve"
+  NOTIFY_EMAIL: "trademaketing@qm.com.ve" // 
 };
 
 const MAIN_HEADERS = [
