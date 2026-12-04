@@ -137,6 +137,7 @@
     modalStatusSelect: document.getElementById("modalStatusSelect"),
     updateStatusBtn: document.getElementById("updateStatusBtn"),
     deleteRecordBtn: document.getElementById("deleteRecordBtn"),
+    previewSinglePdfBtn: document.getElementById("previewSinglePdfBtn"),
     downloadSinglePdfBtn: document.getElementById("downloadSinglePdfBtn"),
 
     openSettingsBtn: document.getElementById("openSettingsBtn"),
@@ -633,7 +634,7 @@
       requests.unshift(record);
       saveStorage();
       renderDashboard();
-      showToast(`Solicitud ${finalCode} guardada en Google Sheets.`);
+      showToast(emailInfo ? `${finalCode}: ${emailInfo}` : `Solicitud ${finalCode} guardada en Google Sheets.`, 5000);
       resetFormState();
       switchView("dashboardView");
     } else {
@@ -736,9 +737,10 @@
           <td>${hasPhoto ? "SÍ" : "NO"}</td>
           <td><span class="qm-status-badge ${statusClass(r.estatus)}">${escapeHtml(r.estatus)}</span></td>
           <td>
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button type="button" class="qm-btn-outline-sm" data-view-id="${escapeHtml(r.id)}">Ver</button>
-              <button type="button" class="qm-btn-outline-sm" data-pdf-id="${escapeHtml(r.id)}">PDF</button>
+            <div style="display:flex; gap:5px; flex-wrap:wrap;">
+              <button type="button" class="qm-btn-outline-sm" data-view-id="${escapeHtml(r.id)}">Detalle</button>
+              <button type="button" class="qm-btn-outline-sm" data-preview-pdf-id="${escapeHtml(r.id)}">Ver PDF</button>
+              <button type="button" class="qm-btn-outline-sm" data-pdf-id="${escapeHtml(r.id)}">Descargar PDF</button>
             </div>
           </td>
         </tr>
@@ -926,7 +928,7 @@
 
   /* -------------------- Exportación PDF Corporativo (Helvetica + Logo QM) -------------------- */
 
-  function generateSingleRequestPdf(r) {
+  function generateSingleRequestPdf(r, previewOnly = false) {
     if (!window.jspdf || !window.jspdf.jsPDF) {
       showToast("Cargando librería PDF. Intente nuevamente con conexión a internet.");
       return;
@@ -1077,8 +1079,14 @@
     doc.text("Gerente de Zona", 78, y + 4);
     doc.text("Aprobación Trade Marketing QM", 142, y + 4);
 
-    doc.save(`${r.numeroSolicitud}_Orden_Trade_QM.pdf`);
-    showToast(`PDF ${r.numeroSolicitud} generado.`);
+    if (previewOnly) {
+      const pdfUrl = doc.output("bloburl");
+      window.open(pdfUrl, "_blank", "noopener");
+      showToast(`Abriendo vista previa PDF de ${r.numeroSolicitud}...`);
+    } else {
+      doc.save(`${r.numeroSolicitud}_Orden_Trade_QM.pdf`);
+      showToast(`PDF ${r.numeroSolicitud} descargado.`);
+    }
   }
 
   function exportConsolidatedPdf() {
@@ -1587,11 +1595,16 @@
 
     el.requestsTableBody.addEventListener("click", (e) => {
       const viewId = e.target.getAttribute("data-view-id");
+      const previewPdfId = e.target.getAttribute("data-preview-pdf-id");
       const pdfId = e.target.getAttribute("data-pdf-id");
       if (viewId) openDetailModal(viewId);
+      if (previewPdfId) {
+        const rec = requests.find((r) => r.id === previewPdfId);
+        if (rec) generateSingleRequestPdf(rec, true);
+      }
       if (pdfId) {
         const rec = requests.find((r) => r.id === pdfId);
-        if (rec) generateSingleRequestPdf(rec);
+        if (rec) generateSingleRequestPdf(rec, false);
       }
     });
 
@@ -1630,9 +1643,16 @@
       showToast("Solicitud eliminada.");
     });
 
+    if (el.previewSinglePdfBtn) {
+      el.previewSinglePdfBtn.addEventListener("click", () => {
+        const rec = requests.find((r) => r.id === activeDetailId);
+        if (rec) generateSingleRequestPdf(rec, true);
+      });
+    }
+
     el.downloadSinglePdfBtn.addEventListener("click", () => {
       const rec = requests.find((r) => r.id === activeDetailId);
-      if (rec) generateSingleRequestPdf(rec);
+      if (rec) generateSingleRequestPdf(rec, false);
     });
 
     // Configuración Google Workspace
