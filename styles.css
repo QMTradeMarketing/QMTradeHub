@@ -1027,3 +1027,53 @@ body {
     font-size: 24px;
   }
 }
+
+/* Consulta pública de solicitudes */
+.qm-lookup-bar {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+}
+
+.qm-lookup-bar input {
+  padding: 11px 14px;
+  border: 1px solid var(--qm-border);
+  font-family: var(--qm-font);
+  font-size: 14px;
+  border-radius: 0;
+}
+
+.qm-lookup-results {
+  margin-top: 20px;
+  display: grid;
+  gap: 14px;
+}
+
+.qm-lookup-card {
+  border: 1px solid var(--qm-border);
+  background-color: var(--qm-white);
+  padding: 18px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.qm-lookup-card h4 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  color: var(--qm-black);
+}
+
+.qm-lookup-card p {
+  margin: 3px 0;
+  font-size: 13px;
+  color: var(--qm-heading);
+}
+
+@media (max-width: 600px) {
+  .qm-lookup-bar {
+    grid-template-columns: 1fr;
+  }
+}
