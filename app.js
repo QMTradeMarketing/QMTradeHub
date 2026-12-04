@@ -187,7 +187,8 @@
     }
   }
 
-  let memoryGasUrl = "";
+  const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyUd51MQmJJI7Zobm_YmXYSt8CFiDHgc9_gtGGHUk0gOetB8oT9IKkq5OP9ES6NXPfO/exec";
+  let memoryGasUrl = DEFAULT_GAS_URL;
 
   function saveStorage() {
     try {
@@ -199,9 +200,9 @@
 
   function getGasUrl() {
     try {
-      return (localStorage.getItem(STORAGE_KEYS.GAS_URL) || memoryGasUrl).trim();
+      return (localStorage.getItem(STORAGE_KEYS.GAS_URL) || memoryGasUrl || DEFAULT_GAS_URL).trim();
     } catch {
-      return memoryGasUrl.trim();
+      return (memoryGasUrl || DEFAULT_GAS_URL).trim();
     }
   }
 
