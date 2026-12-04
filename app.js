@@ -31,6 +31,7 @@
   let skuDrafts = [];
   let photoDraftBase64 = "";
   let activeDetailId = null;
+  let lastSubmittedRecord = null;
   let isMasterMode = false;
   let masterKey = "";
 
@@ -39,6 +40,7 @@
     tabBtns: document.querySelectorAll(".qm-tab-btn"),
     views: document.querySelectorAll(".qm-view"),
     masterOnlyEls: document.querySelectorAll(".qm-master-only"),
+    publicOnlyEls: document.querySelectorAll(".qm-public-only"),
     navCountBadge: document.getElementById("navCountBadge"),
     syncBadge: document.getElementById("syncBadge"),
     pushLocalToSheetsBtn: document.getElementById("pushLocalToSheetsBtn"),
@@ -59,6 +61,7 @@
     registradoPor: document.getElementById("registradoPor"),
 
     nombreComercial: document.getElementById("nombreComercial"),
+    sucursalTienda: document.getElementById("sucursalTienda"),
     rifComercio: document.getElementById("rifComercio"),
     direccionExacta: document.getElementById("direccionExacta"),
     enlaceMaps: document.getElementById("enlaceMaps"),
@@ -103,10 +106,15 @@
     successCodeDisplay: document.getElementById("successCodeDisplay"),
     successComercioDisplay: document.getElementById("successComercioDisplay"),
     successEmailStatus: document.getElementById("successEmailStatus"),
+    downloadLastPublicPdfBtn: document.getElementById("downloadLastPublicPdfBtn"),
 
     masterLoginModal: document.getElementById("masterLoginModal"),
     masterKeyInput: document.getElementById("masterKeyInput"),
     submitMasterLoginBtn: document.getElementById("submitMasterLoginBtn"),
+
+    lookupForm: document.getElementById("lookupForm"),
+    lookupQueryInput: document.getElementById("lookupQueryInput"),
+    lookupResultsContainer: document.getElementById("lookupResultsContainer"),
 
     kpiTotal: document.getElementById("kpiTotal"),
     kpiPendientes: document.getElementById("kpiPendientes"),
@@ -220,6 +228,9 @@
   function applyRoleVisibility() {
     el.masterOnlyEls.forEach((node) => {
       node.classList.toggle("qm-hidden", !isMasterMode);
+    });
+    el.publicOnlyEls.forEach((node) => {
+      node.classList.toggle("qm-hidden", isMasterMode);
     });
     if (el.openMasterLoginBtn) {
       el.openMasterLoginBtn.classList.toggle("qm-hidden", isMasterMode);
@@ -364,7 +375,8 @@
     if (!el.zona.value) throw new Error("Seleccione la zona.");
     if (!el.gerenteZona.value) throw new Error("Seleccione el gerente de zona.");
     if (!el.registradoPor.value.trim()) throw new Error("Indique quién carga el registro (Control de Gestión).");
-    if (!el.nombreComercial.value.trim()) throw new Error("Ingrese el nombre comercial / razón social.");
+    if (!el.nombreComercial.value.trim()) throw new Error("Ingrese el nombre de la tienda / razón social.");
+    if (!el.sucursalTienda.value.trim()) throw new Error("Ingrese la sucursal o sede.");
     if (!el.direccionExacta.value.trim()) throw new Error("Ingrese la dirección exacta del punto de venta.");
     if (!el.contactoTienda.value.trim()) throw new Error("Ingrese el contacto en tienda.");
     if (!el.cargoContacto.value) throw new Error("Seleccione el cargo del contacto.");
@@ -398,6 +410,7 @@
       gerenteZona: el.gerenteZona.value,
 
       nombreComercial: el.nombreComercial.value.trim(),
+      sucursalTienda: el.sucursalTienda.value.trim(),
       rifComercio: el.rifComercio.value.trim(),
       direccionExacta: el.direccionExacta.value.trim(),
       enlaceMaps: el.enlaceMaps.value.trim(),
@@ -600,7 +613,9 @@
         }
         record.syncedToSheets = true;
         if (result && result.emailSent) {
-          emailInfo = "Se envió notificación automática al correo de Trade Marketing.";
+          emailInfo = result.pdfAttached
+            ? "Se envió notificación automática con el PDF adjunto al correo de Trade Marketing."
+            : "Se envió notificación automática al correo de Trade Marketing.";
         } else if (result && result.emailError) {
           emailInfo = `Solicitud guardada en Sheets (aviso correo: ${result.emailError}).`;
         } else {
@@ -622,7 +637,8 @@
       resetFormState();
       switchView("dashboardView");
     } else {
-      // Modo público: NO expone tabla ni datos de otros clientes
+      // Modo público: NO expone tabla ni datos de otros clientes, pero permite descargar el PDF propio
+      lastSubmittedRecord = record;
       el.successCodeDisplay.textContent = finalCode;
       el.successComercioDisplay.textContent = record.nombreComercial;
       el.successEmailStatus.textContent = emailInfo;
@@ -663,6 +679,7 @@
         const haystack = [
           r.numeroSolicitud,
           r.nombreComercial,
+          r.sucursalTienda,
           r.contactoTienda,
           r.direccionExacta,
           r.solicitante,
@@ -711,7 +728,7 @@
         <tr>
           <td><strong>${escapeHtml(r.numeroSolicitud)}</strong><span class="qm-subcell">${escapeHtml(r.solicitante)}</span></td>
           <td>${escapeHtml(r.fechaSolicitud)}<span class="qm-subcell">Carga: ${escapeHtml(r.fechaHoraCarga || r.fechaSolicitud)}<br/>Por: ${escapeHtml(r.cargadoPor || r.solicitante || "N/D")}</span></td>
-          <td><strong>${escapeHtml(r.nombreComercial)}</strong><span class="qm-subcell">${escapeHtml(r.canalVenta)} &middot; ${escapeHtml(r.contactoTienda)}</span></td>
+          <td><strong>${escapeHtml(r.nombreComercial)}</strong><span class="qm-subcell">${r.sucursalTienda ? `Sucursal: ${escapeHtml(r.sucursalTienda)} &middot; ` : ""}${escapeHtml(r.direccionExacta)}<br/>${escapeHtml(r.canalVenta)} &middot; ${escapeHtml(r.contactoTienda)}</span></td>
           <td>${escapeHtml(r.zona)}<span class="qm-subcell">${escapeHtml(r.gerenteZona)}</span></td>
           <td><strong>${escapeHtml(r.tipoExhibidor)}</strong> (x${escapeHtml(r.cantidad)})<span class="qm-subcell">${escapeHtml(r.largoCm)} x ${escapeHtml(r.altoCm)} x ${escapeHtml(r.profundidadCm)} cm</span></td>
           <td>${escapeHtml(marcasStr)}<span class="qm-subcell">${escapeHtml(r.objetivoImplementacion)}</span></td>
@@ -767,9 +784,10 @@
         </div>
         <div class="qm-detail-box">
           <h4>02. Punto de Venta</h4>
-          <p><strong>Comercio:</strong> ${escapeHtml(r.nombreComercial)} ${r.rifComercio ? `(${escapeHtml(r.rifComercio)})` : ""}</p>
+          <p><strong>Tienda / Comercio:</strong> ${escapeHtml(r.nombreComercial)} ${r.rifComercio ? `(${escapeHtml(r.rifComercio)})` : ""}</p>
+          <p><strong>Sucursal / Sede:</strong> ${escapeHtml(r.sucursalTienda || "N/D")}</p>
           <p><strong>Canal:</strong> ${escapeHtml(r.canalVenta)}</p>
-          <p><strong>Dirección:</strong> ${escapeHtml(r.direccionExacta)}</p>
+          <p><strong>Dirección / Ubicación:</strong> ${escapeHtml(r.direccionExacta)}</p>
           <p><strong>Contacto:</strong> ${escapeHtml(r.contactoTienda)} (${escapeHtml(r.cargoContacto)})</p>
           <p><strong>Teléfono:</strong> ${escapeHtml(r.telefonoContacto)}</p>
         </div>
@@ -824,6 +842,7 @@
       "Zona": r.zona,
       "Gerente de Zona": r.gerenteZona,
       "Nombre Comercial": r.nombreComercial,
+      "Sucursal / Sede": r.sucursalTienda || "",
       "RIF": r.rifComercio || "",
       "Canal de Venta": r.canalVenta,
       "Dirección Exacta": r.direccionExacta,
@@ -979,7 +998,8 @@
     ]);
 
     addSectionTable("02. DATOS DEL PUNTO DE VENTA", [
-      ["Nombre comercial / Razón social", `${r.nombreComercial}${r.rifComercio ? " (RIF: " + r.rifComercio + ")" : ""}`],
+      ["Nombre de tienda / Razón social", `${r.nombreComercial}${r.rifComercio ? " (RIF: " + r.rifComercio + ")" : ""}`],
+      ["Sucursal / Sede", r.sucursalTienda || "N/D"],
       ["Dirección exacta", r.direccionExacta],
       ["Contacto en tienda / Cargo", `${r.contactoTienda} (${r.cargoContacto})`],
       ["Teléfono / Canal de venta", `${r.telefonoContacto}  |  Canal: ${r.canalVenta}`]
@@ -992,14 +1012,20 @@
       ["Material POP complementario", (r.popItems || []).join(", ") || "Ninguno"]
     ]);
 
-    addSectionTable("04. DATOS COMERCIALES Y ENTREGA", [
+    const commercialRows = [
       ["Marca(s)", (r.marcas || []).join(", ")],
       ["Objetivo de implementación", r.objetivoImplementacion],
       ["Fecha requerida instalación", r.fechaInstalacion],
-      ["Enlace Sheet SKUs", r.skusSheetLink || "Lista adjunta abajo"],
-      ["Control Presupuestario", `${r.moneda || "USD"} | Presupuesto: $${Number(r.montoPresupuestado || 0).toFixed(2)} | Pagado: $${Number(r.montoPagado || 0).toFixed(2)}`],
-      ["Observación puntual", r.observacionPuntual || "Sin observaciones adicionales"]
-    ]);
+      ["Enlace Sheet SKUs", r.skusSheetLink || "Lista adjunta abajo"]
+    ];
+    if (isMasterMode) {
+      commercialRows.push([
+        "Control Presupuestario",
+        `${r.moneda || "USD"} | Presupuesto: $${Number(r.montoPresupuestado || 0).toFixed(2)} | Pagado: $${Number(r.montoPagado || 0).toFixed(2)}`
+      ]);
+    }
+    commercialRows.push(["Observación puntual", r.observacionPuntual || "Sin observaciones adicionales"]);
+    addSectionTable("04. DATOS COMERCIALES Y ENTREGA", commercialRows);
 
     if ((r.skus || []).length) {
       doc.autoTable({
@@ -1487,6 +1513,64 @@
 
     if (el.logoutMasterBtn) {
       el.logoutMasterBtn.addEventListener("click", logoutMaster);
+    }
+
+    if (el.downloadLastPublicPdfBtn) {
+      el.downloadLastPublicPdfBtn.addEventListener("click", () => {
+        if (lastSubmittedRecord) {
+          generateSingleRequestPdf(lastSubmittedRecord);
+        }
+      });
+    }
+
+    if (el.lookupForm) {
+      el.lookupForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const q = el.lookupQueryInput.value.trim();
+        if (q.length < 3) {
+          showToast("Escriba al menos 3 caracteres para consultar.");
+          return;
+        }
+        const url = getGasUrl();
+        if (!url) {
+          showToast("Sin conexión a Google Sheets.");
+          return;
+        }
+        el.lookupResultsContainer.innerHTML = `<div class="qm-sku-empty">Consultando en Google Sheets...</div>`;
+        try {
+          const res = await fetch(`${url}?action=lookup&q=${encodeURIComponent(q)}`);
+          const data = await res.json();
+          if (!data || !data.ok) {
+            el.lookupResultsContainer.innerHTML = `<div class="qm-sku-empty">${escapeHtml((data && data.error) || "No se pudo consultar en este momento.")}</div>`;
+            return;
+          }
+          const matches = data.rows || [];
+          if (!matches.length) {
+            el.lookupResultsContainer.innerHTML = `<div class="qm-sku-empty">No se encontraron solicitudes que coincidan con "${escapeHtml(q)}".</div>`;
+            return;
+          }
+          el.lookupResultsContainer.innerHTML = matches
+            .map(
+              (item) => `
+              <div class="qm-lookup-card">
+                <div>
+                  <h4>${escapeHtml(item.numeroSolicitud)} &mdash; ${escapeHtml(item.nombreComercial)}${item.sucursalTienda ? ` (${escapeHtml(item.sucursalTienda)})` : ""}</h4>
+                  <p><strong>Ubicación:</strong> ${escapeHtml(item.direccionExacta || item.zona || "N/D")}</p>
+                  <p><strong>Solicitante:</strong> ${escapeHtml(item.solicitante)} &middot; <strong>Exhibidor:</strong> ${escapeHtml(item.tipoExhibidor)} (x${escapeHtml(item.cantidad)})</p>
+                  <p><strong>Fecha solicitud:</strong> ${escapeHtml(item.fechaSolicitud)} &middot; <strong>Instalación req.:</strong> ${escapeHtml(item.fechaInstalacion || "Por definir")}</p>
+                </div>
+                <div>
+                  <span class="qm-status-badge ${statusClass(item.estatus)}">${escapeHtml(item.estatus)}</span>
+                </div>
+              </div>
+            `
+            )
+            .join("");
+        } catch (err) {
+          console.error(err);
+          el.lookupResultsContainer.innerHTML = `<div class="qm-sku-empty">Error de conexión al consultar Google Sheets.</div>`;
+        }
+      });
     }
 
     // Filtros Dashboard
