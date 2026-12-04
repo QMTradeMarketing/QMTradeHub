@@ -14,11 +14,12 @@
  */
 
 const CONFIG = {
-  SPREADSHEET_ID: "1G7_PLnUQirV0tmgHTGy6rv7sK1IiFeCfMiC5NrtsCQA", // Hoja: QM Trade BAse de solicitudes
+  SPREADSHEET_ID: "1G7_PLnUQirV0tmgHTGy6rv7sK1IiFeCfMiC5NrtsCQA", // Hoja: QM Trade - Base de Solicitudes
   SHEET_MAIN: "Solicitudes_Trade",
   SHEET_SKUS: "Detalle_SKUs",
   DRIVE_FOLDER: "QM_Trade_Fotos",
-  NOTIFY_EMAIL: "" // trademaketing@qm.com.ve
+  MASTER_KEY: "QMTrade2026*", // Clave para acceder a Data Entry & Reportes (?master=1). Cámbiala por la tuya.
+  NOTIFY_EMAIL: "" // OBLIGATORIO para alertas: coloca aquí tu correo Ej. "trademarketing@qm.com.ve"
 };
 
 const MAIN_HEADERS = [
@@ -182,14 +183,36 @@ function doGet(e) {
     const skuSheet = getOrCreateSheet_(ss, CONFIG.SHEET_SKUS, SKU_HEADERS);
 
     const action = (e && e.parameter && e.parameter.action) || "test";
+    const reqKey = (e && e.parameter && e.parameter.key) || "";
+
+    if (action === "testmail") {
+      if (reqKey !== CONFIG.MASTER_KEY) {
+        return jsonResponse_({ ok: false, error: "Acceso denegado: Clave Master incorrecta." });
+      }
+      if (!CONFIG.NOTIFY_EMAIL) {
+        return jsonResponse_({ ok: false, error: "CONFIG.NOTIFY_EMAIL está vacío en Code.gs." });
+      }
+      MailApp.sendEmail({
+        to: CONFIG.NOTIFY_EMAIL,
+        subject: "[QM Trade] Prueba de alerta automática",
+        body: "Si recibes este mensaje, las alertas de QM Trade Hub hacia " + CONFIG.NOTIFY_EMAIL + " están activas."
+      });
+      return jsonResponse_({ ok: true, sentTo: CONFIG.NOTIFY_EMAIL });
+    }
+
     if (action !== "list") {
       return jsonResponse_({
         ok: true,
         message: "QM Trade Hub API activa y conectada",
         spreadsheetName: ss.getName(),
         spreadsheetUrl: ss.getUrl(),
-        sheets: [CONFIG.SHEET_MAIN, CONFIG.SHEET_SKUS]
+        sheets: [CONFIG.SHEET_MAIN, CONFIG.SHEET_SKUS],
+        emailConfigured: Boolean(CONFIG.NOTIFY_EMAIL)
       });
+    }
+
+    if (reqKey !== CONFIG.MASTER_KEY) {
+      return jsonResponse_({ ok: false, error: "Acceso denegado: se requiere Clave Master." });
     }
 
     const mainValues = mainSheet.getDataRange().getValues();
@@ -340,32 +363,55 @@ function doPost(e) {
         ]);
       });
 
+      let emailSent = false;
+      let emailError = "";
       if (CONFIG.NOTIFY_EMAIL) {
-        MailApp.sendEmail({
-          to: CONFIG.NOTIFY_EMAIL,
-          subject: "[QM Trade] Nueva solicitud " + finalCode + " — " + payload.nombreComercial,
-          body:
-            "Se ha registrado una nueva solicitud Trade Marketing:\n\n" +
-            "Código: " + finalCode + "\n" +
-            "Cargado por: " + cargadoPor + " (" + fechaHoraCarga + ")\n" +
-            "Solicitante: " + (payload.solicitante || "") + "\n" +
-            "Comercio: " + (payload.nombreComercial || "") + "\n" +
-            "Zona: " + (payload.zona || "") + "\n" +
-            "Exhibidor: " + (payload.tipoExhibidor || "") + " (x" + (payload.cantidad || 1) + ")\n" +
-            "Marca(s): " + (payload.marcas || []).join(", ") + "\n" +
-            "Foto en Drive: " + (fotoUrl || "No adjunta")
-        });
+        try {
+          MailApp.sendEmail({
+            to: CONFIG.NOTIFY_EMAIL,
+            subject: "[QM Trade] Nueva solicitud " + finalCode + " — " + (payload.nombreComercial || ""),
+            body:
+              "Estimado equipo de Trade Marketing,\n\n" +
+              "Se ha registrado una nueva solicitud de exhibidor / material POP:\n\n" +
+              "• Código: " + finalCode + "\n" +
+              "• Cargado por: " + cargadoPor + " (" + fechaHoraCarga + ")\n" +
+              "• Solicitante: " + (payload.solicitante || "") + "\n" +
+              "• Zona / Gerente: " + (payload.zona || "") + " (" + (payload.gerenteZona || "") + ")\n" +
+              "• Comercio: " + (payload.nombreComercial || "") + " (" + (payload.canalVenta || "") + ")\n" +
+              "• Contacto: " + (payload.contactoTienda || "") + " - " + (payload.telefonoContacto || "") + "\n" +
+              "• Dirección: " + (payload.direccionExacta || "") + "\n" +
+              "• Requerimiento: " + (payload.tipoRequerimiento || "") + " — " + (payload.tipoExhibidor || "") + " (x" + (payload.cantidad || 1) + ")\n" +
+              "• Medidas (cm): " + (payload.largoCm || 0) + " x " + (payload.altoCm || 0) + " x " + (payload.profundidadCm || 0) + "\n" +
+              "• Marca(s): " + (payload.marcas || []).join(", ") + "\n" +
+              "• Objetivo: " + (payload.objetivoImplementacion || "") + "\n" +
+              "• SKUs: " + (skusResumen || payload.skusSheetLink || "N/A") + "\n" +
+              "• Fecha instalación requerida: " + (payload.fechaInstalacion || "") + "\n" +
+              "• Foto en Drive: " + (fotoUrl || "No adjunta") + "\n" +
+              "• Observación: " + (payload.observacionPuntual || "Sin observaciones") + "\n\n" +
+              "Ver base completa en Google Sheets:\n" + ss.getUrl()
+          });
+          emailSent = true;
+        } catch (mailErr) {
+          emailError = mailErr.message;
+        }
+      } else {
+        emailError = "NOTIFY_EMAIL no configurado en Code.gs";
       }
 
       return jsonResponse_({
         ok: true,
         numeroSolicitud: finalCode,
         fotoDriveUrl: fotoUrl,
-        spreadsheetName: ss.getName()
+        spreadsheetName: ss.getName(),
+        emailSent: emailSent,
+        emailError: emailError
       });
     }
 
     if (action === "updateStatus") {
+      if (body.key !== CONFIG.MASTER_KEY) {
+        return jsonResponse_({ ok: false, error: "Acceso denegado: se requiere Clave Master." });
+      }
       const data = mainSheet.getDataRange().getValues();
       for (let i = 1; i < data.length; i++) {
         if (data[i][0] === payload.numeroSolicitud) {
