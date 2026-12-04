@@ -14,7 +14,7 @@
  */
 
 const CONFIG = {
-  SPREADSHEET_ID: "", // Opcional: pegue aquí el ID de la URL de "QM Trade BAse de solicitudes" si el script no se creó desde Extensiones > Apps Script
+  SPREADSHEET_ID: "1G7_PLnUQirV0tmgHTGy6rv7sK1IiFeCfMiC5NrtsCQA", // Hoja: QM Trade BAse de solicitudes
   SHEET_MAIN: "Solicitudes_Trade",
   SHEET_SKUS: "Detalle_SKUs",
   DRIVE_FOLDER: "QM_Trade_Fotos",
