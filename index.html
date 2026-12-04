@@ -21,7 +21,8 @@
         <span id="syncBadge" class="qm-sync-pill qm-sync-local" title="Estado de conexión con Google Workspace">
           Modo Local (Listo para vincular Google Sheets)
         </span>
-        <button type="button" id="openSettingsBtn" class="qm-link-btn">Configurar Google Workspace</button>
+        <button type="button" id="openSettingsBtn" class="qm-link-btn qm-master-only qm-hidden">Configurar Google Workspace</button>
+        <button type="button" id="logoutMasterBtn" class="qm-link-btn qm-master-only qm-hidden">Salir de Master</button>
       </div>
     </div>
   </div>
@@ -43,7 +44,7 @@
         <button type="button" class="qm-tab-btn is-active" data-view="formView">
           Nueva Solicitud
         </button>
-        <button type="button" class="qm-tab-btn" data-view="dashboardView">
+        <button type="button" id="dashboardTabBtn" class="qm-tab-btn qm-master-only qm-hidden" data-view="dashboardView">
           Data Entry &amp; Reportes <span class="qm-count-badge" id="navCountBadge">0</span>
         </button>
       </nav>
@@ -408,26 +409,26 @@
             </div>
           </fieldset>
 
-          <!-- BLOQUE 6: OBSERVACIÓN PUNTUAL Y CONTROL PRESUPUESTARIO -->
+          <!-- BLOQUE 6: OBSERVACIÓN PUNTUAL -->
           <fieldset class="qm-card">
             <legend class="qm-card-header">
               <span class="qm-step-num">06</span>
-              <span>OBSERVACIÓN PUNTUAL Y CONTROL PRESUPUESTARIO (BDEX)</span>
+              <span>OBSERVACIÓN PUNTUAL</span>
             </legend>
             <div class="qm-grid qm-grid-3">
-              <div class="qm-field">
-                <label for="monedaControl">Moneda (Uso interno Trade)</label>
+              <div class="qm-field qm-master-only qm-hidden">
+                <label for="monedaControl">Moneda (Uso interno Master)</label>
                 <select id="monedaControl" name="monedaControl">
                   <option value="USD">USD</option>
                   <option value="Bs.S">Bs.S</option>
                 </select>
               </div>
-              <div class="qm-field">
-                <label for="montoPresupuestado">Monto Presupuestado USD (Opcional)</label>
+              <div class="qm-field qm-master-only qm-hidden">
+                <label for="montoPresupuestado">Monto Presupuestado USD (Master)</label>
                 <input type="number" id="montoPresupuestado" name="montoPresupuestado" min="0" step="0.01" placeholder="Ej. 1817.41" />
               </div>
-              <div class="qm-field">
-                <label for="montoPagado">Monto Pagado USD (Opcional)</label>
+              <div class="qm-field qm-master-only qm-hidden">
+                <label for="montoPagado">Monto Pagado USD (Master)</label>
                 <input type="number" id="montoPagado" name="montoPagado" min="0" step="0.01" placeholder="Ej. 617.92" />
               </div>
               <div class="qm-field qm-col-span-3">
@@ -441,15 +442,14 @@
           <div class="qm-form-actions">
             <button type="button" id="resetFormBtn" class="qm-btn-outline">Limpiar formulario</button>
             <div class="qm-actions-right">
-              <button type="button" id="saveAndPdfBtn" class="qm-btn-outline">Guardar y Descargar PDF</button>
               <button type="submit" id="submitFormBtn" class="qm-btn-primary">Registrar Solicitud Trade</button>
             </div>
           </div>
         </form>
       </section>
 
-      <!-- VISTA 2: PANEL DATA ENTRY, VISUALIZACIÓN Y EXPORTACIÓN -->
-      <section id="dashboardView" class="qm-view" aria-labelledby="dashTitle">
+      <!-- VISTA 2: PANEL DATA ENTRY, VISUALIZACIÓN Y EXPORTACIÓN (SOLO MASTER) -->
+      <section id="dashboardView" class="qm-view qm-master-only qm-hidden" aria-labelledby="dashTitle">
         <div class="qm-section-intro">
           <div>
             <p class="qm-kicker">CONTROL OPERATIVO Y ANALÍTICA DE TRADE MARKETING</p>
@@ -592,6 +592,58 @@
     </div>
   </div>
 
+  <!-- MODAL CONFIRMACIÓN DE ENVÍO PÚBLICO -->
+  <div id="successModal" class="qm-modal qm-hidden" role="dialog" aria-modal="true" aria-labelledby="successTitle">
+    <div class="qm-modal-backdrop" data-close-modal="successModal"></div>
+    <div class="qm-modal-dialog qm-modal-sm">
+      <div class="qm-modal-header">
+        <div>
+          <span class="qm-eyebrow">QUALITY METAL VENEZUELA &middot; TRADE MARKETING</span>
+          <h3 id="successTitle">Solicitud Registrada Exitosamente</h3>
+        </div>
+        <button type="button" class="qm-modal-close" data-close-modal="successModal">&times;</button>
+      </div>
+      <div class="qm-modal-body">
+        <p style="margin-top:0;">Su solicitud fue registrada correctamente en la base de datos de Trade Marketing.</p>
+        <div class="qm-code-card" style="margin:12px 0;">
+          <span class="qm-code-label">CÓDIGO DE SEGUIMIENTO ASIGNADO</span>
+          <strong id="successCodeDisplay">QM-TRD-2026-0001</strong>
+          <small id="successComercioDisplay"></small>
+        </div>
+        <p id="successEmailStatus" class="qm-help-note"></p>
+      </div>
+      <div class="qm-modal-footer">
+        <span></span>
+        <button type="button" class="qm-btn-primary" data-close-modal="successModal">Nueva Solicitud</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL ACCESO USUARIO MASTER -->
+  <div id="masterLoginModal" class="qm-modal qm-hidden" role="dialog" aria-modal="true" aria-labelledby="masterLoginTitle">
+    <div class="qm-modal-backdrop" data-close-modal="masterLoginModal"></div>
+    <div class="qm-modal-dialog qm-modal-sm">
+      <div class="qm-modal-header">
+        <div>
+          <span class="qm-eyebrow">ACCESO CONFIDENCIAL &middot; GERENCIA TRADE</span>
+          <h3 id="masterLoginTitle">Ingresar como Usuario Master</h3>
+        </div>
+        <button type="button" class="qm-modal-close" data-close-modal="masterLoginModal">&times;</button>
+      </div>
+      <div class="qm-modal-body">
+        <p class="qm-help-text">Ingrese la <strong>Clave Master</strong> configurada en Google Apps Script para visualizar la base consolidada de solicitudes, exportar a Excel/PDF y gestionar estatus.</p>
+        <div class="qm-field">
+          <label for="masterKeyInput">Clave Master</label>
+          <input type="password" id="masterKeyInput" placeholder="Ingrese su clave Master..." />
+        </div>
+      </div>
+      <div class="qm-modal-footer">
+        <button type="button" class="qm-btn-outline-sm" data-close-modal="masterLoginModal">Cancelar</button>
+        <button type="button" id="submitMasterLoginBtn" class="qm-btn-primary">Desbloquear Panel Master</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast de notificación -->
   <div id="toast" class="qm-toast" role="status" aria-live="polite"></div>
 
@@ -602,8 +654,9 @@
       <span>Quality Metal &middot; Mhiler &middot; Bernoti</span>
     </div>
     <div class="qm-copyright">
-      <div class="qm-container">
+      <div class="qm-container" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
         <span>QM Trade Hub &mdash; Plataforma de Solicitudes y Control de Exhibidores</span>
+        <button type="button" id="openMasterLoginBtn" class="qm-link-btn">Acceso Master</button>
       </div>
     </div>
   </footer>
