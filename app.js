@@ -8,7 +8,8 @@
   const STORAGE_KEYS = {
     REQUESTS: "qm_trade_requests_v1",
     GAS_URL: "qm_trade_gas_webhook_v1",
-    OPERATOR: "qm_trade_operator_v1"
+    OPERATOR: "qm_trade_operator_v1",
+    MASTER_SESSION: "qm_trade_master_key_v1"
   };
 
   // Mapeo opcional Zona -> Gerente de zona (puede asignarse según estructura regional)
@@ -30,15 +31,20 @@
   let skuDrafts = [];
   let photoDraftBase64 = "";
   let activeDetailId = null;
+  let isMasterMode = false;
+  let masterKey = "";
 
   // Referencias DOM
   const el = {
     tabBtns: document.querySelectorAll(".qm-tab-btn"),
     views: document.querySelectorAll(".qm-view"),
+    masterOnlyEls: document.querySelectorAll(".qm-master-only"),
     navCountBadge: document.getElementById("navCountBadge"),
     syncBadge: document.getElementById("syncBadge"),
     pushLocalToSheetsBtn: document.getElementById("pushLocalToSheetsBtn"),
     syncFromSheetsBtn: document.getElementById("syncFromSheetsBtn"),
+    logoutMasterBtn: document.getElementById("logoutMasterBtn"),
+    openMasterLoginBtn: document.getElementById("openMasterLoginBtn"),
 
     form: document.getElementById("tradeRequestForm"),
     numeroSolicitud: document.getElementById("numeroSolicitud"),
@@ -92,7 +98,15 @@
     observacionPuntual: document.getElementById("observacionPuntual"),
 
     resetFormBtn: document.getElementById("resetFormBtn"),
-    saveAndPdfBtn: document.getElementById("saveAndPdfBtn"),
+
+    successModal: document.getElementById("successModal"),
+    successCodeDisplay: document.getElementById("successCodeDisplay"),
+    successComercioDisplay: document.getElementById("successComercioDisplay"),
+    successEmailStatus: document.getElementById("successEmailStatus"),
+
+    masterLoginModal: document.getElementById("masterLoginModal"),
+    masterKeyInput: document.getElementById("masterKeyInput"),
+    submitMasterLoginBtn: document.getElementById("submitMasterLoginBtn"),
 
     kpiTotal: document.getElementById("kpiTotal"),
     kpiPendientes: document.getElementById("kpiPendientes"),
@@ -179,6 +193,10 @@
   }
 
   function loadStorage() {
+    if (!isMasterMode) {
+      requests = [];
+      return;
+    }
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.REQUESTS);
       requests = raw ? JSON.parse(raw) : [];
@@ -191,10 +209,23 @@
   let memoryGasUrl = DEFAULT_GAS_URL;
 
   function saveStorage() {
+    if (!isMasterMode) return;
     try {
       localStorage.setItem(STORAGE_KEYS.REQUESTS, JSON.stringify(requests));
     } catch {
       // Fallback silencioso si el iframe (ej. Google Sites) restringe localStorage
+    }
+  }
+
+  function applyRoleVisibility() {
+    el.masterOnlyEls.forEach((node) => {
+      node.classList.toggle("qm-hidden", !isMasterMode);
+    });
+    if (el.openMasterLoginBtn) {
+      el.openMasterLoginBtn.classList.toggle("qm-hidden", isMasterMode);
+    }
+    if (!isMasterMode) {
+      switchView("formView");
     }
   }
 
@@ -226,9 +257,10 @@
   /* -------------------- Inicialización del Formulario -------------------- */
 
   function refreshAutoIdentifiers() {
-    const code = generateNextCode();
+    const code = isMasterMode ? generateNextCode() : "Automático al enviar";
     const today = formatDateDDMMYYYY(new Date());
-    el.numeroSolicitud.value = code;
+    el.numeroSolicitud.value = isMasterMode ? code : "";
+    el.numeroSolicitud.placeholder = "Asignado automáticamente";
     el.fechaSolicitud.value = today;
     el.previewCodigoSolicitud.textContent = code;
     el.previewFechaSolicitud.textContent = `Fecha: ${today}`;
@@ -353,9 +385,11 @@
     } catch {}
     const now = new Date();
 
+    const assignedCode = isMasterMode ? el.numeroSolicitud.value : "";
+
     return {
-      id: el.numeroSolicitud.value,
-      numeroSolicitud: el.numeroSolicitud.value,
+      id: assignedCode || ("TMP-" + Date.now()),
+      numeroSolicitud: assignedCode,
       fechaSolicitud: el.fechaSolicitud.value,
       cargadoPor: cargadoPorVal,
       fechaHoraCarga: formatDateTimeDDMMYYYYHHMM(now),
@@ -403,14 +437,14 @@
 
   /* -------------------- Sincronización Google Apps Script -------------------- */
 
-  async function pushToGoogleWorkspace(action, payload) {
+  async function pushToGoogleWorkspace(action, payload, key = "") {
     const url = getGasUrl();
     if (!url) return { skipped: true };
 
     const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ action, payload })
+      body: JSON.stringify({ action, payload, key: key || masterKey || "" })
     });
     if (!response.ok) {
       throw new Error(`Error HTTP ${response.status} al sincronizar con Google Sheets.`);
@@ -422,12 +456,13 @@
     return data;
   }
 
-  async function pullFromGoogleWorkspace(silent = false) {
+  async function pullFromGoogleWorkspace(silent = false, keyOverride = "") {
     const url = getGasUrl();
-    if (!url) return;
+    const activeKey = keyOverride || masterKey;
+    if (!url || !activeKey) return false;
     try {
       if (!silent) showToast("Sincronizando solicitudes desde Google Sheets...");
-      const res = await fetch(`${url}?action=list`);
+      const res = await fetch(`${url}?action=list&key=${encodeURIComponent(activeKey)}`);
       const data = await res.json();
       if (data && data.ok && Array.isArray(data.rows)) {
         const remoteRows = data.rows.map((r) => ({ ...r, syncedToSheets: true }));
@@ -442,16 +477,61 @@
         if (!silent) {
           showToast(`Sincronización completa: ${remoteRows.length} en Sheets, ${unsyncedLocals.length} locales pendientes.`);
         }
-      } else if (!silent) {
-        showToast(data && data.error ? `Error Sheets: ${data.error}` : "No se encontraron registros en Sheets.");
+        return true;
+      } else {
+        if (!silent) {
+          showToast(data && data.error ? `Error: ${data.error}` : "No se pudieron cargar los registros.");
+        }
+        return false;
       }
     } catch (err) {
       if (!silent) showToast("Error al leer Google Sheets. Revise la URL y permisos de Apps Script.");
       console.error(err);
+      return false;
     }
   }
 
+  async function loginAsMaster(keyValue) {
+    const cleanKey = (keyValue || "").trim();
+    if (!cleanKey) {
+      showToast("Ingrese la Clave Master.");
+      return;
+    }
+    showToast("Verificando Clave Master...");
+    const ok = await pullFromGoogleWorkspace(true, cleanKey);
+    if (!ok) {
+      showToast("Clave Master incorrecta o sin conexión con Apps Script.");
+      return;
+    }
+    masterKey = cleanKey;
+    isMasterMode = true;
+    try {
+      sessionStorage.setItem(STORAGE_KEYS.MASTER_SESSION, cleanKey);
+    } catch {}
+    applyRoleVisibility();
+    loadStorage();
+    await pullFromGoogleWorkspace(true, cleanKey);
+    el.masterLoginModal.classList.add("qm-hidden");
+    el.masterKeyInput.value = "";
+    switchView("dashboardView");
+    showToast("Acceso Master activado.");
+  }
+
+  function logoutMaster() {
+    isMasterMode = false;
+    masterKey = "";
+    requests = [];
+    try {
+      sessionStorage.removeItem(STORAGE_KEYS.MASTER_SESSION);
+    } catch {}
+    applyRoleVisibility();
+    renderDashboard();
+    refreshAutoIdentifiers();
+    showToast("Sesión Master cerrada. Vista pública activa.");
+  }
+
   async function pushLocalRecordsToSheets() {
+    if (!isMasterMode) return;
     const url = getGasUrl();
     if (!url) {
       showToast("Primero configure la URL de Google Workspace.");
@@ -490,7 +570,7 @@
     }
   }
 
-  async function saveRecord(downloadPdfAfter = false) {
+  async function saveRecord() {
     let record;
     try {
       record = collectFormRecord();
@@ -499,40 +579,58 @@
       return;
     }
 
-    requests.unshift(record);
-    saveStorage();
-    renderDashboard();
+    const submitBtn = document.getElementById("submitFormBtn");
+    if (submitBtn) submitBtn.disabled = true;
 
     const gasUrl = getGasUrl();
+    let finalCode = record.numeroSolicitud || "QM-TRD-REGISTRADA";
+    let emailInfo = "";
+
     if (gasUrl) {
       try {
-        showToast("Guardando en Google Sheets y Drive...");
+        showToast("Enviando solicitud a Trade Marketing...");
         const result = await pushToGoogleWorkspace("create", record);
         if (result && result.numeroSolicitud) {
-          record.numeroSolicitud = result.numeroSolicitud;
-          record.id = result.numeroSolicitud;
+          finalCode = result.numeroSolicitud;
+          record.numeroSolicitud = finalCode;
+          record.id = finalCode;
         }
         if (result && result.fotoDriveUrl) {
           record.fotoDriveUrl = result.fotoDriveUrl;
         }
         record.syncedToSheets = true;
-        saveStorage();
-        renderDashboard();
-        showToast(`Solicitud ${record.numeroSolicitud} guardada en Google Sheets.`);
+        if (result && result.emailSent) {
+          emailInfo = "Se envió notificación automática al correo de Trade Marketing.";
+        } else if (result && result.emailError) {
+          emailInfo = `Solicitud guardada en Sheets (aviso correo: ${result.emailError}).`;
+        } else {
+          emailInfo = "Solicitud guardada en Google Sheets.";
+        }
       } catch (err) {
         console.error(err);
-        showToast(`Guardado local (${record.numeroSolicitud}), pero falló envío a Sheets: ${err.message}`);
+        showToast(`Error al enviar a Google Sheets: ${err.message}`);
+        if (submitBtn) submitBtn.disabled = false;
+        return;
       }
+    }
+
+    if (isMasterMode) {
+      requests.unshift(record);
+      saveStorage();
+      renderDashboard();
+      showToast(`Solicitud ${finalCode} guardada en Google Sheets.`);
+      resetFormState();
+      switchView("dashboardView");
     } else {
-      showToast(`Solicitud ${record.numeroSolicitud} guardada solo en local (falta vincular URL /exec).`);
+      // Modo público: NO expone tabla ni datos de otros clientes
+      el.successCodeDisplay.textContent = finalCode;
+      el.successComercioDisplay.textContent = record.nombreComercial;
+      el.successEmailStatus.textContent = emailInfo;
+      el.successModal.classList.remove("qm-hidden");
+      resetFormState();
     }
 
-    if (downloadPdfAfter) {
-      generateSingleRequestPdf(record);
-    }
-
-    resetFormState();
-    switchView("dashboardView");
+    if (submitBtn) submitBtn.disabled = false;
   }
 
   /* -------------------- Renderizado Dashboard -------------------- */
@@ -1357,14 +1455,39 @@
 
     el.form.addEventListener("submit", (e) => {
       e.preventDefault();
-      saveRecord(false);
+      saveRecord();
     });
 
-    el.saveAndPdfBtn.addEventListener("click", () => saveRecord(true));
     el.resetFormBtn.addEventListener("click", () => {
       resetFormState();
       showToast("Formulario reiniciado.");
     });
+
+    if (el.openMasterLoginBtn) {
+      el.openMasterLoginBtn.addEventListener("click", () => {
+        el.masterLoginModal.classList.remove("qm-hidden");
+        el.masterKeyInput.focus();
+      });
+    }
+
+    if (el.submitMasterLoginBtn) {
+      el.submitMasterLoginBtn.addEventListener("click", () => {
+        loginAsMaster(el.masterKeyInput.value);
+      });
+    }
+
+    if (el.masterKeyInput) {
+      el.masterKeyInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          loginAsMaster(el.masterKeyInput.value);
+        }
+      });
+    }
+
+    if (el.logoutMasterBtn) {
+      el.logoutMasterBtn.addEventListener("click", logoutMaster);
+    }
 
     // Filtros Dashboard
     [el.searchFilter, el.zoneFilter, el.brandFilter, el.statusFilter].forEach((input) => {
@@ -1470,20 +1593,39 @@
 
   /* -------------------- Arranque -------------------- */
 
-  function init() {
-    loadStorage();
+  async function init() {
     populateZoneFilter();
-    refreshAutoIdentifiers();
     try {
       const savedOperator = localStorage.getItem(STORAGE_KEYS.OPERATOR) || "";
       if (savedOperator) el.registradoPor.value = savedOperator;
     } catch {}
     renderSkuDrafts();
-    renderDashboard();
     updateSyncStatusUI();
     bindEvents();
-    if (getGasUrl()) {
-      pullFromGoogleWorkspace(true);
+
+    // Verificar si ya hay sesión Master activa en esta pestaña o si entró por ?master=1
+    let savedMasterKey = "";
+    try {
+      savedMasterKey = sessionStorage.getItem(STORAGE_KEYS.MASTER_SESSION) || "";
+    } catch {}
+
+    if (savedMasterKey) {
+      const ok = await pullFromGoogleWorkspace(true, savedMasterKey);
+      if (ok) {
+        masterKey = savedMasterKey;
+        isMasterMode = true;
+      }
+    }
+
+    applyRoleVisibility();
+    loadStorage();
+    renderDashboard();
+    refreshAutoIdentifiers();
+
+    const params = new URLSearchParams(window.location.search);
+    if (!isMasterMode && params.get("master") === "1") {
+      el.masterLoginModal.classList.remove("qm-hidden");
+      el.masterKeyInput.focus();
     }
   }
 
