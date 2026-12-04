@@ -779,6 +779,27 @@ body {
   background-color: var(--qm-surface);
 }
 
+.qm-table th:last-child,
+.qm-table td:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  min-width: 150px;
+  box-shadow: -4px 0 8px rgba(0, 0, 0, 0.06);
+}
+
+.qm-table th:last-child {
+  background-color: var(--qm-charcoal);
+}
+
+.qm-table td:last-child {
+  background-color: var(--qm-white);
+}
+
+.qm-table tbody tr:hover td:last-child {
+  background-color: var(--qm-surface);
+}
+
 .qm-subcell {
   display: block;
   font-size: 11px;
